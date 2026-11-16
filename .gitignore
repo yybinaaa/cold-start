@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+.venv/
+# evaluate.py --make-val / baseline.py 生成的中间文件（README §3.1）
+train_sub.csv
+val_items.csv
+val_truth.csv
+submission_baseline.csv
+val_pred_baseline.csv
+# 本地预测与提交
+experiments/preds/
+submission*.csv
+!sample_submission_public.csv
+*_truth.csv
