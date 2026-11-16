@@ -1,0 +1,127 @@
+"""数据读取与防穿越 join。
+
+所有表一律按字符串读入（keep_default_na=False → 缺失为空串），再显式转数值，
+保证 pandas 2.2.3（官方）与更新版本行为一致。
+"""
+import os
+
+import numpy as np
+import pandas as pd
+
+TIERS = ["S", "A", "B", "C", "D"]
+GAIN = {"S": 15, "A": 7, "B": 3, "C": 1, "D": 0}
+COST_ALLOW = {"S": 0, "A": 0, "B": 2, "C": 3, "D": 4}
+COST_REJECT = {"S": 12, "A": 8, "B": 2, "C": 0, "D": 0}
+
+
+def read_str_csv(path):
+    return pd.read_csv(path, dtype=str, keep_default_na=False, encoding="utf-8-sig")
+
+
+def load_data_dir(data_dir):
+    """按终评 data-dir 约定读取；只读该目录，不碰其它路径。"""
+    d = {}
+    d["train"] = read_str_csv(os.path.join(data_dir, "train.csv"))
+    d["test"] = read_str_csv(os.path.join(data_dir, "test.csv"))
+    d["shop"] = read_str_csv(os.path.join(data_dir, "shop.csv"))
+    d["shop_hist"] = read_str_csv(os.path.join(data_dir, "shop_hist_monthly.csv"))
+    d["cat_trend"] = read_str_csv(os.path.join(data_dir, "category_trend.csv"))
+    return d
+
+
+def load_package(src_dir):
+    """读赛题包原始文件（实验脚本用）：train 全量 + 辅助表，不含 test。"""
+    d = {}
+    d["train"] = read_str_csv(os.path.join(src_dir, "train.csv"))
+    d["shop"] = read_str_csv(os.path.join(src_dir, "shop.csv"))
+    d["shop_hist"] = read_str_csv(os.path.join(src_dir, "shop_hist_monthly.csv"))
+    d["cat_trend"] = read_str_csv(os.path.join(src_dir, "category_trend.csv"))
+    return d
+
+
+# ---------------------------------------------------------------- 批次工具
+def batch_num(s):
+    """'B05' → 5；空串 → NaN。"""
+    return pd.to_numeric(pd.Series(s, dtype=object).astype(str).str[1:], errors="coerce")
+
+
+def batch_name(n):
+    return "B%02d" % int(n)
+
+
+def to_num(s):
+    return pd.to_numeric(pd.Series(s, dtype=object).replace("", np.nan), errors="coerce")
+
+
+# ---------------------------------------------------------------- 防穿越 join
+def parse_hit_rate(s):
+    """'05-10%' → 0.075（区间中点）；'无历史' / 空 → NaN。"""
+    s = pd.Series(s, dtype=object).astype(str)
+    lo = pd.to_numeric(s.str.extract(r"^(\d+)-")[0], errors="coerce")
+    hi = pd.to_numeric(s.str.extract(r"-(\d+)%")[0], errors="coerce")
+    return ((lo + hi) / 2.0 / 100.0).astype(float)
+
+
+def join_shop_hist(items, shop_hist, extra_lag):
+    """给每件商品挂上店铺历史快照。
+
+    规则：listing_batch = Bk 的商品取 shop_hist 中 batch = B(k - extra_lag) 的行。
+    shop_hist 的 batch = m 行表示"进入批次 m 之前"的状态，所以 extra_lag = 0 已严格不含本批次；
+    extra_lag 只会让历史更旧，永远不会取到 batch > Bk 的行（防穿越由构造保证）。
+    extra_lag 可以是标量或与 items 等长的数组。
+    """
+    k = batch_num(items["listing_batch"].values).values
+    lag = np.broadcast_to(np.asarray(extra_lag, dtype=float), k.shape)
+    target = k - lag
+    hb = batch_num(shop_hist["batch"].values).values
+    h = pd.DataFrame({
+        "shop_id": shop_hist["shop_id"].values,
+        "_hb": hb,
+        "cum_sku": to_num(shop_hist["cum_sku"].values).values,
+        "hit_rate": parse_hit_rate(shop_hist["hit_rate_band"].values).values,
+        "gmv_band": to_num(shop_hist["gmv_band"].values).values,
+    })
+    key = pd.DataFrame({"shop_id": items["shop_id"].values, "_hb": target})
+    out = key.merge(h, on=["shop_id", "_hb"], how="left")
+    assert len(out) == len(items)
+    # 断言：取到的历史行批次 <= 商品上架批次
+    got = out["_hb"].values
+    ok = np.isnan(got) | (got <= k)
+    assert ok.all(), "shop_hist 时间穿越"
+    out.loc[out["cum_sku"].isna(), ["cum_sku", "gmv_band"]] = 0.0
+    return out[["cum_sku", "hit_rate", "gmv_band"]].reset_index(drop=True)
+
+
+def join_cat_trend(items, cat_trend):
+    """类目趋势：demand_index 只用 batch <= Bk 的行；supply_count 用 batch = Bk 的当期行。"""
+    k = batch_num(items["listing_batch"].values).values
+    ct = pd.DataFrame({
+        "cate_code": cat_trend["cate_code"].values,
+        "_b": batch_num(cat_trend["batch"].values).values,
+        "demand": to_num(cat_trend["demand_index"].values).values,
+        "supply": to_num(cat_trend["supply_count"].values).values,
+    })
+    base = pd.DataFrame({"cate_code": items["cate_code"].values, "_k": k})
+    cur = base.merge(ct.rename(columns={"_b": "_k"}), on=["cate_code", "_k"], how="left")
+    prev = base.assign(_k=base["_k"] - 1).merge(
+        ct.rename(columns={"_b": "_k"}), on=["cate_code", "_k"], how="left")
+    out = pd.DataFrame(index=range(len(items)))
+    out["demand_index"] = cur["demand"].values
+    out["demand_prev"] = prev["demand"].values
+    out["demand_delta"] = out["demand_index"] - out["demand_prev"]
+    out["log_supply"] = np.log1p(cur["supply"].values)
+    # 历史均值：对每个 (cate, k) 取 batch <= k 的 demand 均值
+    piv = ct.pivot_table(index="cate_code", columns="_b", values="demand", aggfunc="first")
+    piv = piv.reindex(columns=sorted(piv.columns))
+    cum_mean = piv.T.expanding().mean().T  # 列 b 的值 = batch <= b 的均值
+    cum_mean.columns = [float(c) for c in cum_mean.columns]
+    long = cum_mean.reset_index().melt(id_vars="cate_code", var_name="_k",
+                                       value_name="demand_hist_mean")
+    long["_k"] = long["_k"].astype(float)
+    hm = base.merge(long, on=["cate_code", "_k"], how="left")
+    out["demand_hist_mean"] = hm["demand_hist_mean"].values
+    # 本批供给在全部类目里的分位（同批次横向比较，不受绝对量级影响）
+    sup_rank = ct.assign(r=ct.groupby("_b")["supply"].rank(pct=True))[["cate_code", "_b", "r"]]
+    sr = base.merge(sup_rank.rename(columns={"_b": "_k"}), on=["cate_code", "_k"], how="left")
+    out["supply_pct"] = sr["r"].values
+    return out

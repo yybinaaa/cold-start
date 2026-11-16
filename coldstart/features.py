@@ -1,0 +1,213 @@
+"""特征构造。
+
+分组见 config.FEATURE_GROUPS。约定：
+  - 只用上架当日可得的信息；shop_hist / category_trend 通过 data.join_* 严格按批次截止；
+  - 用到训练标签的特征（目标编码、文本概率）在训练集上一律 OOF，测试集用全量训练拟合；
+  - 不对 shop_id / supplier_id 做目标编码（它们与新店无关，且 supplier 与 shop 一一对应）；
+  - 用到 test 的只有无标签统计（价格分位、本批次计数），README §7 明确允许。
+"""
+import numpy as np
+import pandas as pd
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import StratifiedKFold
+
+from .data import GAIN, TIERS, batch_num, join_cat_trend, join_shop_hist, to_num
+
+TIER_TO_Y = {t: i for i, t in enumerate(TIERS)}
+GAIN_VEC = np.array([GAIN[t] for t in TIERS], dtype=float)
+
+LOW_CARD_CATS = ["cate_group", "fulfillment_mode", "supplier_region", "shop_main_cate"]
+SCORE_BAND_LO = {"1.0-1.5": 1.0, "1.5-2.0": 1.5, "2.0-2.5": 2.0, "2.5-3.0": 2.5, "3.0-3.5": 3.0,
+                 "3.5-4.0": 3.5, "4.0-4.5": 4.0, "4.5-5.0": 4.5, "5.0-5.5": 5.0}
+SHOP_LEVEL = {"头部商家": 3.0, "腰部商家": 2.0, "尾部商家": 1.0}
+SUPPLIER_LAYER = {"SMB": 0.0, "KA": 1.0, "SKA": 2.0}
+
+
+def _tokens(s):
+    return [t.strip() for t in s.split("；") if t.strip()]
+
+
+def _band_int(s):
+    s = pd.Series(s, dtype=object).astype(str)
+    return pd.to_numeric(s.str.extract(r"^b(\d+)$")[0], errors="coerce")
+
+
+def _flag(s):
+    v = to_num(s)
+    return v.where(v >= 0)  # -1 = 未知 → NaN
+
+
+def _folds(y, n_folds, seed):
+    skf = StratifiedKFold(n_splits=n_folds, shuffle=True, random_state=seed)
+    return list(skf.split(np.zeros(len(y)), y))
+
+
+# ---------------------------------------------------------------- 目标编码
+def _te_stats(keys, y, prior_gain, prior_sa, m):
+    df = pd.DataFrame({"k": keys, "g": GAIN_VEC[y] / 15.0, "sa": (y <= 1).astype(float)})
+    agg = df.groupby("k").agg(n=("g", "size"), g=("g", "sum"), sa=("sa", "sum"))
+    agg["te_g"] = (agg["g"] + prior_gain * m) / (agg["n"] + m)
+    agg["te_sa"] = (agg["sa"] + prior_sa * m) / (agg["n"] + m)
+    return agg[["te_g", "te_sa", "n"]]
+
+
+def target_encode(train_keys, y, test_keys, folds, m):
+    """返回 (train_oof[n,3], test[n,3])，列 = 平滑期望增益 / 平滑 P(S+A) / log 样本数。"""
+    prior_gain = float((GAIN_VEC[y] / 15.0).mean())
+    prior_sa = float((y <= 1).mean())
+
+    def apply(stats, keys):
+        s = stats.reindex(keys)
+        out = np.column_stack([
+            s["te_g"].fillna(prior_gain).values,
+            s["te_sa"].fillna(prior_sa).values,
+            np.log1p(s["n"].fillna(0).values),
+        ])
+        return out
+
+    tr = np.zeros((len(train_keys), 3))
+    for fit_idx, oof_idx in folds:
+        st = _te_stats(train_keys[fit_idx], y[fit_idx], prior_gain, prior_sa, m)
+        tr[oof_idx] = apply(st, train_keys[oof_idx])
+    te = apply(_te_stats(train_keys, y, prior_gain, prior_sa, m), test_keys)
+    return tr, te
+
+
+# ---------------------------------------------------------------- 文本
+def text_probs(train_text, y, test_text, folds, cfg):
+    """attr_vals → 5 档概率（OOF）。空文本 → NaN（让树走缺失分支）。"""
+    tcfg = cfg["text"]
+    has_tr = np.array([bool(t) for t in train_text])
+    has_te = np.array([bool(t) for t in test_text])
+    tr = np.full((len(train_text), len(TIERS)), np.nan)
+    te = np.full((len(test_text), len(TIERS)), np.nan)
+
+    def fit_predict(fit_rows, pred_texts):
+        vec = TfidfVectorizer(tokenizer=_tokens, lowercase=False, token_pattern=None,
+                              min_df=tcfg["min_df"], sublinear_tf=True)
+        Xf = vec.fit_transform([train_text[i] for i in fit_rows])
+        clf = LogisticRegression(C=tcfg["C"], max_iter=tcfg["max_iter"])
+        clf.fit(Xf, y[fit_rows])
+        P = np.zeros((len(pred_texts), len(TIERS)))
+        P[:, clf.classes_] = clf.predict_proba(vec.transform(pred_texts))
+        return P
+
+    for fit_idx, oof_idx in folds:
+        fit_rows = fit_idx[has_tr[fit_idx]]
+        oof_rows = oof_idx[has_tr[oof_idx]]
+        if len(oof_rows):
+            tr[oof_rows] = fit_predict(fit_rows, [train_text[i] for i in oof_rows])
+    rows = np.where(has_tr)[0]
+    te_rows = np.where(has_te)[0]
+    if len(te_rows):
+        te[te_rows] = fit_predict(rows, [test_text[i] for i in te_rows])
+    return tr, te
+
+
+# ---------------------------------------------------------------- 主入口
+def build_features(train, test, aux, cfg, test_hist_lag=0):
+    """返回 Xtr, ytr, Xte, cat_cols（DataFrame 列顺序固定）。
+
+    test_hist_lag：测试样本店铺历史额外滞后批次数。终评 / 公开集一律 0（沙箱 B07 行本就是 B05 末状态）；
+    只有 experiments/validate.py 的"隐藏榜模拟"场景会传 1。
+    """
+    groups = set(cfg["feature_groups"])
+    seed = cfg["seed"]
+    y = train["tier"].map(TIER_TO_Y).values.astype(int)
+    folds = _folds(y, cfg["oof_folds"], seed)
+    n_tr = len(train)
+    allx = pd.concat([train.drop(columns=["tier"]), test], ignore_index=True)
+    is_tr = np.arange(len(allx)) < n_tr
+    F = pd.DataFrame(index=allx.index)
+    cat_cols = []
+
+    if "item" in groups:
+        for c in LOW_CARD_CATS:
+            vocab = sorted(allx[c].unique())
+            F["cat_" + c] = allx[c].map({v: i for i, v in enumerate(vocab)}).astype(float)
+            cat_cols.append("cat_" + c)
+        F["n_attr_rows"] = to_num(allx["n_attr_rows"]).where(lambda v: v >= 0).values
+        F["n_attr_types"] = to_num(allx["n_attr_types"]).where(lambda v: v >= 0).values
+        F["n_tokens"] = allx["attr_vals"].map(lambda s: len(_tokens(s)) if s else np.nan).values
+        F["is_complete"] = to_num(allx["is_complete"]).values
+
+    if "price" in groups:
+        price = to_num(allx["price"]).values
+        F["has_price_ref"] = to_num(allx["has_price_ref"]).values
+        F["log_price"] = np.log1p(price)
+        tmp = pd.DataFrame({"cate": allx["cate_code"].values, "p": price,
+                            "cg": allx["cate_group"].values})
+        F["price_pct_cate"] = tmp.groupby("cate")["p"].rank(pct=True).values
+        med = tmp.groupby("cate")["p"].transform("median").values
+        F["log_price_rel_cate"] = np.log1p(price) - np.log1p(med)
+        F["price_pct_group"] = tmp.groupby("cg")["p"].rank(pct=True).values
+
+    if "shop_snapshot" in groups:
+        F["score_band"] = allx["score_band"].map(SCORE_BAND_LO).astype(float).values
+        F["onsale_band"] = _band_int(allx["onsale_band"]).values
+        F["follow_band"] = _band_int(allx["follow_band"]).values
+        for c in ["is_old_shop", "is_fashion_shop", "is_quality_shop", "is_mid_price_shop"]:
+            F[c] = _flag(allx[c]).values
+        F["shop_level"] = allx["shop_level"].map(SHOP_LEVEL).astype(float).values
+        F["supplier_layer"] = allx["supplier_layer"].map(SUPPLIER_LAYER).astype(float).values
+        reg = aux["shop"].set_index("shop_id")["register_batch"]
+        reg_n = batch_num(allx["shop_id"].map(reg).fillna("").values).values
+        F["shop_age"] = batch_num(allx["listing_batch"].values).values - reg_n
+
+    if "shop_hist" in groups:
+        lag = np.where(is_tr, cfg["train_hist_lag"], test_hist_lag)
+        h = join_shop_hist(allx, aux["shop_hist"], lag)
+        cum, hit = h["cum_sku"].values.copy(), h["hit_rate"].values.copy()
+        gmv = h["gmv_band"].values.copy()
+        frac = cfg["cold_mask_frac"]
+        if frac > 0:
+            rng = np.random.RandomState(seed + 7)
+            mask = is_tr & (rng.rand(len(allx)) < frac)
+            cum[mask], hit[mask], gmv[mask] = 0.0, np.nan, 0.0
+        prior = 0.20  # S+A 全局占比
+        F["hist_cum_sku"] = cum
+        F["hist_has"] = (cum > 0).astype(float)
+        F["hist_hit_rate"] = hit
+        F["hist_hit_smooth"] = (np.nan_to_num(hit) * cum + prior * 5.0) / (cum + 5.0)
+        F["hist_gmv_band"] = gmv
+
+    if "category_trend" in groups:
+        ct = join_cat_trend(allx, aux["cat_trend"])
+        for c in ct.columns:
+            F["ct_" + c] = ct[c].values
+
+    if "batch_context" in groups:
+        b = allx["listing_batch"].values
+        tmp = pd.DataFrame({"b": b, "shop": allx["shop_id"].values, "cate": allx["cate_code"].values})
+        F["bc_shop_items"] = tmp.groupby(["b", "shop"])["shop"].transform("size").values
+        bsize = tmp.groupby("b")["b"].transform("size").values
+        F["bc_cate_share"] = tmp.groupby(["b", "cate"])["cate"].transform("size").values / bsize
+
+    Xtr = F[is_tr].reset_index(drop=True)
+    Xte = F[~is_tr].reset_index(drop=True)
+
+    if "target_enc" in groups:
+        keysets = {
+            "cate": allx["cate_code"],
+            "smc_cg": allx["shop_main_cate"] + "|" + allx["cate_group"],
+            "fm_region": allx["fulfillment_mode"] + "|" + allx["supplier_region"],
+            "smc_fm": allx["shop_main_cate"] + "|" + allx["fulfillment_mode"],
+        }
+        for name, keys in keysets.items():
+            k = keys.values
+            tr, te = target_encode(k[is_tr], y, k[~is_tr], folds, cfg["te_smoothing"])
+            for j, suf in enumerate(["g", "sa", "logn"]):
+                Xtr["te_%s_%s" % (name, suf)] = tr[:, j]
+                Xte["te_%s_%s" % (name, suf)] = te[:, j]
+
+    if "attr_text" in groups:
+        tt = allx["attr_vals"].values
+        tr, te = text_probs(list(tt[is_tr]), y, list(tt[~is_tr]), folds, cfg)
+        for j, t in enumerate(TIERS):
+            Xtr["txt_p_" + t] = tr[:, j]
+            Xte["txt_p_" + t] = te[:, j]
+        Xtr["txt_egain"] = tr @ GAIN_VEC / 15.0
+        Xte["txt_egain"] = te @ GAIN_VEC / 15.0
+
+    return Xtr, y, Xte, cat_cols

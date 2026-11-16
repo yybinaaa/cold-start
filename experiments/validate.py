@@ -1,0 +1,242 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""时间切分验证（按批次，用过去预测未来），评分口径直接复用仓库根目录的 evaluate.py。
+
+两种场景：
+  public : 训练 = listing_batch < Bv；测试 = Bv；测试样本店铺历史取 Bv 行（上架前一刻）。
+           对应公开榜（训练 B01–B05 → 预测 B06）。
+  hidden : 训练 = listing_batch <= Bv-2（跳过 Bv-1，模拟 B06 标签不可见）；测试 = Bv；
+           测试样本店铺历史取 Bv-1 行（再旧一批）。对应隐藏榜（训练 B01–B05 → 预测 B07，
+           沙箱里 B07 的店铺历史 = B05 末状态）。
+  两种场景下 category_trend 都截到 batch <= Bv，冷启动池 = 店铺不在训练集里的商品。
+
+用法：
+  python3 experiments/validate.py --tag ITER00_ref_floor --method floor
+  python3 experiments/validate.py --tag ITER00_model --method model
+  python3 experiments/validate.py --tag X --set train_hist_lag=1 --set gbdt.num_leaves=15
+  python3 experiments/validate.py --tag X --drop-groups shop_hist,attr_text
+
+结果写到 experiments/results/<tag>.json，并打印可直接贴进 docs/ITERATION_LOG.md 的表格行。
+真值只在内存里使用，不落盘（--save-pred 只保存预测，不含 tier）。
+"""
+import os
+
+# 与 predict.py 一致：单线程（确定性 + 多个实验并行时不互相抢核）
+for _v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
+    os.environ.setdefault(_v, "1")
+
+import argparse  # noqa: E402
+import datetime  # noqa: E402
+import json  # noqa: E402
+import subprocess  # noqa: E402
+import sys
+import time
+
+import numpy as np
+import pandas as pd
+from sklearn.metrics import roc_auc_score
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+import evaluate as ev  # noqa: E402  官方口径
+from coldstart import pipeline  # noqa: E402
+from coldstart.config import FEATURE_GROUPS, make_config  # noqa: E402
+from coldstart.data import GAIN, TIERS, batch_name, batch_num, load_package  # noqa: E402
+
+SCENARIO_WEIGHT = {"public": 0.3, "hidden": 0.7}
+
+
+# ---------------------------------------------------------------- 切分
+def make_split(pkg, val_batch, scenario):
+    tr_all = pkg["train"]
+    v = int(val_batch[1:])
+    last_train = v - 1 if scenario == "public" else v - 2
+    if last_train < 1:
+        raise ValueError("%s 场景下 %s 没有可用训练批次" % (scenario, val_batch))
+    b = batch_num(tr_all["listing_batch"].values).values
+    train = tr_all[b <= last_train].reset_index(drop=True)
+    test_full = tr_all[b == v].reset_index(drop=True)
+    truth = dict(zip(test_full["item_id"], test_full["tier"]))
+    test = test_full.drop(columns=["tier"])
+    aux = {
+        "shop": pkg["shop"],
+        "shop_hist": pkg["shop_hist"][batch_num(pkg["shop_hist"]["batch"].values).values <= v]
+        .reset_index(drop=True),
+        "cat_trend": pkg["cat_trend"][batch_num(pkg["cat_trend"]["batch"].values).values <= v]
+        .reset_index(drop=True),
+    }
+    test_hist_lag = 0 if scenario == "public" else 1
+    return train, test, truth, aux, test_hist_lag
+
+
+# ---------------------------------------------------------------- 参照方法
+def predict_floor(test):
+    full = (test["fulfillment_mode"] == "全托管").values
+    return pd.DataFrame({"item_id": test["item_id"].values,
+                         "score": full.astype(float),
+                         "decision": np.where(full, "放行", "驳回")})
+
+
+def predict_cate_prior(train, test):
+    """与 baseline.py 同口径：按 shop_main_cate 的档位分布打分（分数保留 4 位，含同分）。"""
+    out = []
+    grp = train.assign(g=train["shop_main_cate"].replace("", "ALL")).groupby("g")["tier"]
+    dists = {g: s.value_counts(normalize=True).reindex(TIERS, fill_value=0.0) for g, s in grp}
+    default = train["tier"].value_counts(normalize=True).reindex(TIERS, fill_value=0.0)
+    for i, g in zip(test["item_id"], test["shop_main_cate"].replace("", "ALL")):
+        p = dists.get(g, default)
+        score = round(sum(p[t] * GAIN[t] for t in TIERS) / 15.0, 4)
+        e_allow = 2 * p["B"] + 3 * p["C"] + 4 * p["D"]
+        e_reject = 12 * p["S"] + 8 * p["A"] + 2 * p["B"]
+        out.append((i, score, "放行" if e_allow <= e_reject else "驳回"))
+    return pd.DataFrame(out, columns=["item_id", "score", "decision"])
+
+
+# ---------------------------------------------------------------- 评分
+def official_metrics(pred, truth, test, train):
+    """调用 evaluate.py 的函数，口径与 evaluate.py 命令行逐项一致。"""
+    score = dict(zip(pred["item_id"], pred["score"].astype(float)))
+    decision = dict(zip(pred["item_id"], pred["decision"]))
+    group = dict(zip(test["item_id"], test["shop_main_cate"].replace("", "ALL")))
+    warm = set(train["shop_id"])
+    is_cold = {i: s not in warm for i, s in zip(test["item_id"], test["shop_id"])}
+    floor_dec = ev.floor_decisions(test.to_dict("records"))
+    strat, _, per, skipped = ev.eval_stratified(truth, score, group)
+    cold = ev.eval_cold(truth, score, is_cold)
+    avg_loss, dec, dec_raw, anchors, floor_loss, _, _ = ev.eval_decision(
+        truth, decision, score, floor_dec)
+    cold_adj = cold[3] if cold else 0.0
+    ndcg_part = (1 - ev.COLD_WEIGHT) * strat + ev.COLD_WEIGHT * cold_adj if cold else strat
+    total = 0.6 * ndcg_part + 0.4 * dec
+    m = {
+        "total": total, "ndcg_part": ndcg_part, "ndcg_strat": strat, "ndcg_cold": cold_adj,
+        "dec_score": dec, "dec_raw": dec_raw, "avg_loss": avg_loss, "floor_loss": floor_loss,
+        "best_loss": anchors[2], "allow_rate": float(np.mean(pred["decision"] == "放行")),
+        "n": len(truth), "n_cold": cold[0] if cold else 0,
+    }
+    # 诊断：S+A 二分类 AUC（全体 / 老店 / 新店），不计分
+    ids = list(truth)
+    ysa = np.array([truth[i] in ("S", "A") for i in ids])
+    sc = np.array([score[i] for i in ids])
+    cmask = np.array([is_cold[i] for i in ids])
+    for name, mk in (("auc_sa", np.ones_like(cmask)), ("auc_sa_warm", ~cmask), ("auc_sa_cold", cmask)):
+        yy = ysa[mk.astype(bool)]
+        m[name] = float(roc_auc_score(yy, sc[mk.astype(bool)])) if 0 < yy.sum() < len(yy) else None
+    m["per_group"] = {g: {"n": v[3], "adj": v[2]} for g, v in per.items() if g not in skipped}
+    return m
+
+
+def git_commit():
+    try:
+        return subprocess.check_output(["git", "-C", ROOT, "rev-parse", "--short", "HEAD"],
+                                       stderr=subprocess.DEVNULL).decode().strip()
+    except Exception:
+        return None
+
+
+def lib_versions():
+    vers = {"python": sys.version.split()[0]}
+    for mod in ("numpy", "pandas", "scipy", "sklearn", "lightgbm", "xgboost"):
+        try:
+            vers[mod] = __import__(mod).__version__
+        except ImportError:
+            vers[mod] = None
+    return vers
+
+
+def parse_set(items):
+    out = {}
+    for s in items or []:
+        k, v = s.split("=", 1)
+        try:
+            out[k] = json.loads(v)
+        except ValueError:
+            out[k] = v
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--tag", required=True, help="实验名，建议 ITERxx_简述，结果写到 experiments/results/<tag>.json")
+    ap.add_argument("--method", choices=["model", "floor", "cate_prior"], default="model")
+    ap.add_argument("--folds", default="B04,B05", help="验证批，逗号分隔")
+    ap.add_argument("--scenarios", default="public,hidden")
+    ap.add_argument("--set", action="append", help="配置覆盖，如 gbdt.num_leaves=15 / train_hist_lag=1")
+    ap.add_argument("--drop-groups", default="", help="去掉的特征组，逗号分隔")
+    ap.add_argument("--src", default=ROOT)
+    ap.add_argument("--save-pred", action="store_true")
+    a = ap.parse_args()
+
+    overrides = parse_set(a.set)
+    drop = [g for g in a.drop_groups.split(",") if g]
+    if drop:
+        bad = [g for g in drop if g not in FEATURE_GROUPS]
+        if bad:
+            sys.exit("未知特征组: %s（可选 %s）" % (bad, FEATURE_GROUPS))
+        overrides["feature_groups"] = [g for g in FEATURE_GROUPS if g not in drop]
+    cfg = make_config(overrides)
+    pkg = load_package(a.src)
+    folds = [f.strip() for f in a.folds.split(",") if f.strip()]
+    scenarios = [s.strip() for s in a.scenarios.split(",") if s.strip()]
+
+    results, backend = [], None
+    for sc in scenarios:
+        for vb in folds:
+            train, test, truth, aux, lag = make_split(pkg, vb, sc)
+            t0 = time.time()
+            if a.method == "floor":
+                pred = predict_floor(test)
+            elif a.method == "cate_prior":
+                pred = predict_cate_prior(train, test)
+            else:
+                pred, info = pipeline.run(train, test, aux, cfg, test_hist_lag=lag)
+                backend = info["backend"]
+            secs = time.time() - t0
+            m = official_metrics(pred, truth, test, train)
+            m.update({"scenario": sc, "val_batch": vb, "n_train": len(train), "seconds": round(secs, 1)})
+            results.append(m)
+            print("[%s %s] total=%+.4f ndcg_part=%+.4f (strat %+.4f / cold %+.4f) dec=%+.4f "
+                  "(raw %+.4f, allow %.2f) auc_sa=%.3f/%s cold  %.1fs"
+                  % (sc, vb, m["total"], m["ndcg_part"], m["ndcg_strat"], m["ndcg_cold"], m["dec_score"],
+                     m["dec_raw"], m["allow_rate"], m["auc_sa"] or float("nan"),
+                     "%.3f" % m["auc_sa_cold"] if m["auc_sa_cold"] is not None else "-", secs))
+            if a.save_pred:
+                os.makedirs(os.path.join(ROOT, "experiments", "preds"), exist_ok=True)
+                pred.to_csv(os.path.join(ROOT, "experiments", "preds", "%s_%s_%s.csv" % (a.tag, sc, vb)),
+                            index=False)
+
+    # 汇总：每个场景跨折平均；combined = 0.3 public + 0.7 hidden（与两榜权重一致）
+    summary = {}
+    keys = ["total", "ndcg_part", "ndcg_strat", "ndcg_cold", "dec_score", "dec_raw", "auc_sa", "auc_sa_cold"]
+    for sc in scenarios:
+        rs = [r for r in results if r["scenario"] == sc]
+        summary[sc] = {k: float(np.mean([r[k] for r in rs if r[k] is not None])) for k in keys}
+    if all(s in summary for s in SCENARIO_WEIGHT):
+        summary["combined_total"] = sum(SCENARIO_WEIGHT[s] * summary[s]["total"] for s in SCENARIO_WEIGHT)
+
+    out = {
+        "tag": a.tag, "method": a.method, "time": datetime.datetime.now().isoformat(timespec="seconds"),
+        "git_commit": git_commit(), "backend": backend, "versions": lib_versions(),
+        "folds": folds, "scenarios": scenarios, "config": cfg if a.method == "model" else None,
+        "summary": summary, "results": results,
+    }
+    os.makedirs(os.path.join(ROOT, "experiments", "results"), exist_ok=True)
+    path = os.path.join(ROOT, "experiments", "results", "%s.json" % a.tag)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(out, f, ensure_ascii=False, indent=2)
+    print("\n结果已写入 %s" % os.path.relpath(path, ROOT))
+
+    print("\n| 实验 | backend | 场景 | 总分 | NDCG部分 | 分层 | 冷启动 | 决策增量 | 决策原始 | AUC(S+A) | AUC冷 |")
+    print("|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|")
+    for sc in scenarios:
+        s = summary[sc]
+        print("| %s | %s | %s(%s) | %+.4f | %+.4f | %+.4f | %+.4f | %+.4f | %+.4f | %.3f | %.3f |"
+              % (a.tag, backend or a.method, sc, "/".join(folds), s["total"], s["ndcg_part"], s["ndcg_strat"],
+                 s["ndcg_cold"], s["dec_score"], s["dec_raw"], s["auc_sa"], s["auc_sa_cold"]))
+    if "combined_total" in summary:
+        print("\ncombined_total（0.3×public + 0.7×hidden）= %+.4f" % summary["combined_total"])
+
+
+if __name__ == "__main__":
+    main()
