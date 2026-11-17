@@ -40,7 +40,7 @@ DEFAULT_CONFIG = {
     },
     # 放行条件：E[驳回代价] - E[放行代价] >= decision_margin（0 = 纯贝叶斯决策）
     "decision_margin": 0.0,
-    # ---- ITER-02 新增开关（默认值 = ITER-01 行为）----
+    # ---- ITER-02 引入的开关，ITER-03 默认采用 vector 决策校准 ----
     # 多种子平均：第 i 个子模型 seed = seed + 1000·i（同时改变 OOF 切分与 GBDT 随机性），概率取平均
     "n_bags": 1,
     # OOF 切分方式（目标编码与文本共用）：random | group_shop_batch | group_shop
@@ -48,7 +48,7 @@ DEFAULT_CONFIG = {
     # 文本测试集概率：refit（全量重拟合）| fold_avg（K 个折内模型平均）
     "text_test": "refit",
     # 决策用概率的校准：none | bias（各档偏置，处理先验漂移）| vector（温度 + 各档偏置）
-    "calibration": "none",
+    "calibration": "vector",
     # 决策阈值：fixed（用 decision_margin）| nested（在训练集内部的嵌套时间预测上选代价最小的阈值）
     "margin_mode": "fixed",
     "calib": {
