@@ -28,7 +28,9 @@ DEFAULT_CONFIG = {
     "cold_mask_frac": 0.0,
     "oof_folds": 5,
     "te_smoothing": 20.0,
-    "text": {"min_df": 3, "C": 0.5, "max_iter": 2000},
+    # analyzer（ITER-04）：token = 按"；"切出的整段属性词（原行为）| char = 字符 2–3 gram | token_char = 两者拼接
+    "text": {"min_df": 3, "C": 0.5, "max_iter": 2000, "analyzer": "token", "char_min_df": 5,
+             "char_max_features": 60000},
     "gbdt": {
         "n_estimators": 400,
         "learning_rate": 0.03,
@@ -61,6 +63,19 @@ DEFAULT_CONFIG = {
         "margin_hi": 2.0,
         "margin_step": 0.05,
     },
+    # ---- ITER-04 新增开关（默认值 = ITER-03 行为）----
+    # 决策校准按合作模式分组：none（全体一个校准器）| fulfillment（全托管 / 非全托管各一个）
+    "calib_by": "none",
+    "calib_min_rows": 500,  # 某组嵌套样本少于此数时该组退回全体校准器
+    # 排序专用模型：none（排序分 = 五分类期望增益，原行为）| lambdarank | regression
+    "rank_model": "none",
+    # 排序分 = rank_weight·百分位(排序模型) + (1-rank_weight)·百分位(期望增益)；rank_model=none 时不生效
+    "rank_weight": 1.0,
+    "rank": {
+        "n_estimators": None,      # None = 沿用 gbdt.n_estimators
+        "learning_rate": None,     # None = 沿用 gbdt.learning_rate
+        "truncation_level": 100,   # lambdarank 截断位置，与 NDCG@100 对齐
+    },
 }
 
 CHOICES = {
@@ -69,6 +84,8 @@ CHOICES = {
     "text_test": ("refit", "fold_avg"),
     "calibration": ("none", "bias", "vector"),
     "margin_mode": ("fixed", "nested"),
+    "calib_by": ("none", "fulfillment"),
+    "rank_model": ("none", "lambdarank", "regression"),
 }
 
 
@@ -91,4 +108,8 @@ def make_config(overrides=None):
             raise ValueError("%s=%r 不在可选值 %s 中" % (key, cfg[key], allowed))
     if int(cfg["n_bags"]) < 1 or int(cfg["calib"]["n_bags"]) < 1:
         raise ValueError("n_bags 必须 >= 1")
+    if cfg["text"]["analyzer"] not in ("token", "char", "token_char"):
+        raise ValueError("text.analyzer=%r 不在 token / char / token_char 中" % cfg["text"]["analyzer"])
+    if not 0.0 <= float(cfg["rank_weight"]) <= 1.0:
+        raise ValueError("rank_weight 必须在 [0, 1]")
     return cfg

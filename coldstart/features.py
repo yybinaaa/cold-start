@@ -8,6 +8,7 @@
 """
 import numpy as np
 import pandas as pd
+import scipy.sparse as sp
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import StratifiedKFold
@@ -110,18 +111,34 @@ def text_probs(train_text, y, test_text, folds, cfg):
     tr = np.full((len(train_text), len(TIERS)), np.nan)
     te = np.full((len(test_text), len(TIERS)), np.nan)
 
+    analyzer = tcfg.get("analyzer", "token")
+
+    def make_vecs():
+        vecs = []
+        if analyzer in ("token", "token_char"):
+            vecs.append(TfidfVectorizer(tokenizer=_tokens, lowercase=False, token_pattern=None,
+                                        min_df=tcfg["min_df"], sublinear_tf=True))
+        if analyzer in ("char", "token_char"):
+            vecs.append(TfidfVectorizer(analyzer="char_wb", ngram_range=(2, 3), lowercase=False,
+                                        min_df=tcfg["char_min_df"], max_features=tcfg["char_max_features"],
+                                        sublinear_tf=True))
+        return vecs
+
+    def transform(vecs, texts, fit=False):
+        mats = [v.fit_transform(texts) if fit else v.transform(texts) for v in vecs]
+        return mats[0] if len(mats) == 1 else sp.hstack(mats).tocsr()
+
     def fit(fit_rows):
-        vec = TfidfVectorizer(tokenizer=_tokens, lowercase=False, token_pattern=None,
-                              min_df=tcfg["min_df"], sublinear_tf=True)
-        Xf = vec.fit_transform([train_text[i] for i in fit_rows])
+        vecs = make_vecs()
+        Xf = transform(vecs, [train_text[i] for i in fit_rows], fit=True)
         clf = LogisticRegression(C=tcfg["C"], max_iter=tcfg["max_iter"])
         clf.fit(Xf, y[fit_rows])
-        return vec, clf
+        return vecs, clf
 
     def predict(model, texts):
-        vec, clf = model
+        vecs, clf = model
         P = np.zeros((len(texts), len(TIERS)))
-        P[:, clf.classes_] = clf.predict_proba(vec.transform(texts))
+        P[:, clf.classes_] = clf.predict_proba(transform(vecs, texts))
         return P
 
     te_rows = np.where(has_te)[0]
