@@ -179,7 +179,7 @@ bash experiments/selfcheck.sh
 
 - **日期**：2026-11-17
 - **执行**：Codex
-- **Issue / 分支**：#2 / `iter-01/lgbm-ablation`
+- **Issue / 分支 / PR**：#2 / `iter-01/lgbm-ablation` / [#4](https://github.com/yybinaaa/cold-start/pull/4)
 - **环境**：Windows x64，Python 3.9.6、numpy 1.26.4、pandas 2.2.3、scipy 1.13.1、scikit-learn 1.5.2、lightgbm 4.5.0、xgboost 2.1.4。临时隔离环境，未改系统默认 Python。主后端 lightgbm，另有同版本环境 sklearn 对照。
 - **git commit**：`69f4f51`（实验输入代码）。
 
