@@ -166,6 +166,7 @@ def main():
     ap.add_argument("--drop-groups", default="", help="去掉的特征组，逗号分隔")
     ap.add_argument("--src", default=ROOT)
     ap.add_argument("--save-pred", action="store_true")
+    ap.add_argument("--seeds", default="", help="逗号分隔的种子列表，如 1,2,3；为空则只用配置里的 seed")
     a = ap.parse_args()
 
     overrides = parse_set(a.set)
@@ -180,33 +181,46 @@ def main():
     folds = [f.strip() for f in a.folds.split(",") if f.strip()]
     scenarios = [s.strip() for s in a.scenarios.split(",") if s.strip()]
 
-    results, backend = [], None
-    for sc in scenarios:
-        for vb in folds:
-            train, test, truth, aux, lag = make_split(pkg, vb, sc)
-            t0 = time.time()
-            if a.method == "floor":
-                pred = predict_floor(test)
-            elif a.method == "cate_prior":
-                pred = predict_cate_prior(train, test)
-            else:
-                pred, info = pipeline.run(train, test, aux, cfg, test_hist_lag=lag)
-                backend = info["backend"]
-            secs = time.time() - t0
-            m = official_metrics(pred, truth, test, train)
-            m.update({"scenario": sc, "val_batch": vb, "n_train": len(train), "seconds": round(secs, 1)})
-            results.append(m)
-            print("[%s %s] total=%+.4f ndcg_part=%+.4f (strat %+.4f / cold %+.4f) dec=%+.4f "
-                  "(raw %+.4f, allow %.2f) auc_sa=%.3f/%s cold  %.1fs"
-                  % (sc, vb, m["total"], m["ndcg_part"], m["ndcg_strat"], m["ndcg_cold"], m["dec_score"],
-                     m["dec_raw"], m["allow_rate"], m["auc_sa"] or float("nan"),
-                     "%.3f" % m["auc_sa_cold"] if m["auc_sa_cold"] is not None else "-", secs))
-            if a.save_pred:
-                os.makedirs(os.path.join(ROOT, "experiments", "preds"), exist_ok=True)
-                pred.to_csv(os.path.join(ROOT, "experiments", "preds", "%s_%s_%s.csv" % (a.tag, sc, vb)),
-                            index=False)
+    # --seeds：同一配置在多个种子上各跑一遍（配对多种子对比，见日志 §1.3）
+    seeds = [int(s) for s in a.seeds.split(",") if s.strip()] if a.seeds else [int(cfg["seed"])]
+    if a.method != "model":
+        seeds = seeds[:1]
 
-    # 汇总：每个场景跨折平均；combined = 0.3 public + 0.7 hidden（与两榜权重一致）
+    results, backend = [], None
+    for seed in seeds:
+        cfg_s = make_config(dict(overrides, seed=seed)) if a.method == "model" else cfg
+        for sc in scenarios:
+            for vb in folds:
+                train, test, truth, aux, lag = make_split(pkg, vb, sc)
+                t0 = time.time()
+                run_info = {}
+                if a.method == "floor":
+                    pred = predict_floor(test)
+                elif a.method == "cate_prior":
+                    pred = predict_cate_prior(train, test)
+                else:
+                    pred, info = pipeline.run(train, test, aux, cfg_s, test_hist_lag=lag)
+                    backend = info["backend"]
+                    run_info = {"margin": info["margin"], "calibration": info["calibration"],
+                                "nested_batches": info["nested_batches"],
+                                "margin_stats": info.get("margin_stats")}
+                secs = time.time() - t0
+                m = official_metrics(pred, truth, test, train)
+                m.update({"seed": seed, "scenario": sc, "val_batch": vb, "n_train": len(train),
+                          "seconds": round(secs, 1), "run_info": run_info})
+                results.append(m)
+                print("[seed %d %s %s] total=%+.4f ndcg_part=%+.4f (strat %+.4f / cold %+.4f) dec=%+.4f "
+                      "(raw %+.4f, allow %.2f, margin %+.2f) auc_sa=%.3f/%s cold  %.1fs"
+                      % (seed, sc, vb, m["total"], m["ndcg_part"], m["ndcg_strat"], m["ndcg_cold"],
+                         m["dec_score"], m["dec_raw"], m["allow_rate"], run_info.get("margin", 0.0),
+                         m["auc_sa"] or float("nan"),
+                         "%.3f" % m["auc_sa_cold"] if m["auc_sa_cold"] is not None else "-", secs))
+                if a.save_pred:
+                    os.makedirs(os.path.join(ROOT, "experiments", "preds"), exist_ok=True)
+                    pred.to_csv(os.path.join(ROOT, "experiments", "preds",
+                                             "%s_s%d_%s_%s.csv" % (a.tag, seed, sc, vb)), index=False)
+
+    # 汇总：每个场景跨折（与种子）平均；combined = 0.3 public + 0.7 hidden（与两榜权重一致）
     summary = {}
     keys = ["total", "ndcg_part", "ndcg_strat", "ndcg_cold", "dec_score", "dec_raw", "auc_sa", "auc_sa_cold"]
     for sc in scenarios:
@@ -214,11 +228,21 @@ def main():
         summary[sc] = {k: float(np.mean([r[k] for r in rs if r[k] is not None])) for k in keys}
     if all(s in summary for s in SCENARIO_WEIGHT):
         summary["combined_total"] = sum(SCENARIO_WEIGHT[s] * summary[s]["total"] for s in SCENARIO_WEIGHT)
+        by_seed = {}
+        for seed in seeds:
+            by_seed[str(seed)] = sum(
+                SCENARIO_WEIGHT[s] * float(np.mean([r["total"] for r in results
+                                                    if r["seed"] == seed and r["scenario"] == s]))
+                for s in SCENARIO_WEIGHT)
+        summary["combined_by_seed"] = by_seed
+        if len(seeds) > 1:
+            summary["combined_seed_std"] = float(np.std(list(by_seed.values()), ddof=1))
 
     out = {
         "tag": a.tag, "method": a.method, "time": datetime.datetime.now().isoformat(timespec="seconds"),
         "git_commit": git_commit(), "backend": backend, "versions": lib_versions(),
-        "folds": folds, "scenarios": scenarios, "config": cfg if a.method == "model" else None,
+        "folds": folds, "scenarios": scenarios, "seeds": seeds,
+        "config": cfg if a.method == "model" else None,
         "summary": summary, "results": results,
     }
     os.makedirs(os.path.join(ROOT, "experiments", "results"), exist_ok=True)
@@ -236,6 +260,9 @@ def main():
                  s["ndcg_cold"], s["dec_score"], s["dec_raw"], s["auc_sa"], s["auc_sa_cold"]))
     if "combined_total" in summary:
         print("\ncombined_total（0.3×public + 0.7×hidden）= %+.4f" % summary["combined_total"])
+        if len(seeds) > 1:
+            print("各种子：%s  σ=%.4f" % (", ".join("%s:%+.4f" % kv for kv in summary["combined_by_seed"].items()),
+                                       summary["combined_seed_std"]))
 
 
 if __name__ == "__main__":

@@ -38,9 +38,36 @@ def _flag(s):
     return v.where(v >= 0)  # -1 = 未知 → NaN
 
 
-def _folds(y, n_folds, seed):
-    skf = StratifiedKFold(n_splits=n_folds, shuffle=True, random_state=seed)
-    return list(skf.split(np.zeros(len(y)), y))
+def _folds(y, n_folds, seed, groups=None):
+    """OOF 切分。groups=None → 分层随机 K 折；否则同组样本落在同一折（组到折的分配由 seed 打乱）。"""
+    if groups is None:
+        skf = StratifiedKFold(n_splits=n_folds, shuffle=True, random_state=seed)
+        return list(skf.split(np.zeros(len(y)), y))
+    uniq = np.array(sorted(set(groups)))
+    perm = np.random.RandomState(seed).permutation(len(uniq))
+    fold_of = dict(zip(uniq[perm], np.arange(len(uniq)) % n_folds))
+    f = np.array([fold_of[g] for g in groups])
+    idx = np.arange(len(y))
+    return [(idx[f != k], idx[f == k]) for k in range(n_folds)]
+
+
+def oof_folds(train, y, cfg):
+    """按 cfg['oof_scheme'] 生成 OOF 切分（目标编码与文本共用）。
+
+    random            : 分层随机 K 折（ITER-00 / ITER-01 默认）
+    group_shop_batch  : 同店同批次的商品同折——OOF 时看不到"兄弟商品"，更接近测试情形
+    group_shop        : 同店商品同折——OOF 全部按新店处理，偏悲观
+    """
+    scheme = cfg["oof_scheme"]
+    if scheme == "random":
+        return _folds(y, cfg["oof_folds"], cfg["seed"])
+    if scheme == "group_shop_batch":
+        g = (train["shop_id"] + "|" + train["listing_batch"]).values
+    elif scheme == "group_shop":
+        g = train["shop_id"].values
+    else:
+        raise ValueError("未知 oof_scheme: %s" % scheme)
+    return _folds(y, cfg["oof_folds"], cfg["seed"], groups=g)
 
 
 # ---------------------------------------------------------------- 目标编码
@@ -83,25 +110,38 @@ def text_probs(train_text, y, test_text, folds, cfg):
     tr = np.full((len(train_text), len(TIERS)), np.nan)
     te = np.full((len(test_text), len(TIERS)), np.nan)
 
-    def fit_predict(fit_rows, pred_texts):
+    def fit(fit_rows):
         vec = TfidfVectorizer(tokenizer=_tokens, lowercase=False, token_pattern=None,
                               min_df=tcfg["min_df"], sublinear_tf=True)
         Xf = vec.fit_transform([train_text[i] for i in fit_rows])
         clf = LogisticRegression(C=tcfg["C"], max_iter=tcfg["max_iter"])
         clf.fit(Xf, y[fit_rows])
-        P = np.zeros((len(pred_texts), len(TIERS)))
-        P[:, clf.classes_] = clf.predict_proba(vec.transform(pred_texts))
+        return vec, clf
+
+    def predict(model, texts):
+        vec, clf = model
+        P = np.zeros((len(texts), len(TIERS)))
+        P[:, clf.classes_] = clf.predict_proba(vec.transform(texts))
         return P
 
+    te_rows = np.where(has_te)[0]
+    te_texts = [test_text[i] for i in te_rows]
+    fold_avg = cfg["text_test"] == "fold_avg"
+    te_sum = np.zeros((len(te_rows), len(TIERS)))
     for fit_idx, oof_idx in folds:
         fit_rows = fit_idx[has_tr[fit_idx]]
         oof_rows = oof_idx[has_tr[oof_idx]]
+        model = fit(fit_rows)
         if len(oof_rows):
-            tr[oof_rows] = fit_predict(fit_rows, [train_text[i] for i in oof_rows])
-    rows = np.where(has_tr)[0]
-    te_rows = np.where(has_te)[0]
+            tr[oof_rows] = predict(model, [train_text[i] for i in oof_rows])
+        if fold_avg and len(te_rows):
+            te_sum += predict(model, te_texts)
     if len(te_rows):
-        te[te_rows] = fit_predict(rows, [test_text[i] for i in te_rows])
+        if fold_avg:
+            # 测试集取 K 个折内模型的平均，与训练集 OOF 的"模型强度"一致
+            te[te_rows] = te_sum / len(folds)
+        else:
+            te[te_rows] = predict(fit(np.where(has_tr)[0]), te_texts)
     return tr, te
 
 
@@ -115,7 +155,7 @@ def build_features(train, test, aux, cfg, test_hist_lag=0):
     groups = set(cfg["feature_groups"])
     seed = cfg["seed"]
     y = train["tier"].map(TIER_TO_Y).values.astype(int)
-    folds = _folds(y, cfg["oof_folds"], seed)
+    folds = oof_folds(train, y, cfg)
     n_tr = len(train)
     allx = pd.concat([train.drop(columns=["tier"]), test], ignore_index=True)
     is_tr = np.arange(len(allx)) < n_tr
