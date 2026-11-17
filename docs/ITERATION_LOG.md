@@ -634,7 +634,7 @@ F19 指出接下来的主要杠杆是区分度。两个假设：
 
 - **日期**：2026-11-17
 - **执行**：Codex
-- **Issue / 分支**：#11 / `iter-05/rank-bag-tune`
+- **Issue / 分支 / PR**：#11 / `iter-05/rank-bag-tune` / [#12](https://github.com/yybinaaa/cold-start/pull/12)
 - **环境**：Windows x64，Python 3.9.6、numpy 1.26.4、pandas 2.2.3、scipy 1.13.1、scikit-learn 1.5.2、lightgbm 4.5.0、xgboost 2.1.4。全部使用真实 lightgbm 后端。
 - **git commit**：`1df1890`（矩阵与最终组合的输入代码）。
 
