@@ -53,10 +53,52 @@ def hidden_paired(r, ref):
     return float(np.mean([a[s] - b[s] for s in common]))
 
 
+SCEN_W = {"public": 0.3, "hidden": 0.7}
+
+
+def metric_by_seed(x, metric):
+    """{seed: Σ_场景 权重 × 跨折均值(metric)}，权重 0.3/0.7 与 combined 一致；缺值（None）跳过。"""
+    out = {}
+    for s in sorted(set(str(q.get("seed")) for q in x["results"])):
+        tot, ok = 0.0, True
+        for sc, w in SCEN_W.items():
+            v = [q[metric] for q in x["results"] if str(q.get("seed")) == s and q["scenario"] == sc
+                 and q.get(metric) is not None]
+            if not v:
+                ok = False
+                break
+            tot += w * float(np.mean(v))
+        if ok:
+            out[s] = tot
+    return out
+
+
+def metric_table(tags, ref, metrics):
+    """ITER-08：对任意单项指标做配对多种子比较（如 ndcg_cold / dec_sub_cold / auc_sa_cold）。"""
+    for metric in metrics:
+        b = metric_by_seed(ref, metric)
+        if not b:
+            print("\n基准里没有指标 %s（结果文件可能早于 ITER-08）" % metric)
+            continue
+        print("\n#### %s（0.3×public + 0.7×hidden，跨折均值；配对Δ 相对基准）" % metric)
+        print("| 实验 | 值 | 配对Δ ± σΔ | 同向 |")
+        print("|---|---:|---|---:|")
+        for t in tags:
+            a = metric_by_seed(load(t), metric)
+            common = sorted(set(a) & set(b), key=int)
+            if not common:
+                continue
+            d = np.array([a[s] - b[s] for s in common])
+            sd = d.std(ddof=1) if len(d) > 1 else 0.0
+            print("| %s | %.4f | %+.4f ± %.4f | %d/%d |" % (
+                t, float(np.mean([a[s] for s in common])), d.mean(), sd, int((d > 0).sum()), len(d)))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--ref", required=True)
     ap.add_argument("--glob", default="*")
+    ap.add_argument("--metrics", default="", help="额外的单项指标配对表，逗号分隔，如 ndcg_cold,dec_sub_cold,auc_sa_cold")
     a = ap.parse_args()
     ref = load(a.ref)
     rs = ref["summary"]
@@ -77,6 +119,9 @@ def main():
             t, r.get("backend") or r.get("method"), len(r.get("seeds") or [1]), s["combined_total"],
             s["combined_total"] - rs["combined_total"], pstr, same, "%+.4f" % hp if hp is not None else "–",
             s["public"]["total"], s["hidden"]["total"], s["hidden"]["dec_score"], s["hidden"]["ndcg_cold"]))
+    metrics = [m.strip() for m in a.metrics.split(",") if m.strip()]
+    if metrics:
+        metric_table([t for t in tags if "combined_total" in load(t)["summary"]], ref, metrics)
 
 
 if __name__ == "__main__":

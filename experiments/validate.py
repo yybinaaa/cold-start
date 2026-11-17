@@ -123,6 +123,18 @@ def official_metrics(pred, truth, test, train):
     for name, mk in (("auc_sa", np.ones_like(cmask)), ("auc_sa_warm", ~cmask), ("auc_sa_cold", cmask)):
         yy = ysa[mk.astype(bool)]
         m[name] = float(roc_auc_score(yy, sc[mk.astype(bool)])) if 0 < yy.sum() < len(yy) else None
+    # 诊断（ITER-08）：新店 / 老店分开的决策代价，不计分。
+    # dec_sub = (地板代价 − 平均代价) / (地板代价 − 最优代价)，与官方决策增量同口径但**不截断到 0**，
+    # 以便看出某组信号让哪个子集的决策跌破地板。
+    for name, want_cold in (("cold", True), ("warm", False)):
+        sub = {i: t for i, t in truth.items() if is_cold[i] == want_cold}
+        if not sub:
+            continue
+        avg_s, _, _, anc_s, floor_s, _, _ = ev.eval_decision(sub, decision, score, floor_dec)
+        span = floor_s - anc_s[2]
+        m["dec_sub_" + name] = (floor_s - avg_s) / span if span > 1e-9 else None
+        m["avg_loss_" + name] = avg_s
+        m["allow_rate_" + name] = float(np.mean([decision[i] == "放行" for i in sub]))
     m["per_group"] = {g: {"n": v[3], "adj": v[2]} for g, v in per.items() if g not in skipped}
     return m
 
