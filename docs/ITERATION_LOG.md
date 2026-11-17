@@ -874,7 +874,7 @@ bag5 有效，bag3 未越过 0.005 且只有 4/5 同向。两者的跨基础种�
 
 - **日期**：2026-11-17
 - **执行**：Codex
-- **Issue / 分支 / PR**：#15 / `iter-07/query-calib-delta` / 待创建
+- **Issue / 分支 / PR**：#15 / `iter-07/query-calib-delta` / [#16](https://github.com/yybinaaa/cold-start/pull/16)
 - **环境**：Python 3.9.6、numpy 1.26.4、pandas 2.2.3、scipy 1.13.1、scikit-learn 1.5.2、lightgbm 4.5.0、xgboost 2.1.4；全部正式实验 backend=lightgbm。
 - **git commit**：`ebfda0c`（最新 main，包含 ITER-06；正式结果均记录此输入提交）。
 
