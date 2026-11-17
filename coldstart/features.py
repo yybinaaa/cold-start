@@ -71,6 +71,59 @@ def oof_folds(train, y, cfg):
     return _folds(y, cfg["oof_folds"], cfg["seed"], groups=g)
 
 
+# ---------------------------------------------------------------- 按批次截止的价格参照（ITER-10）
+def _asof_price_stats(tmp, bnum):
+    """对批次 Bk 的商品，只用 listing_batch ≤ Bk 的商品（train+test 无标签特征）做参照。
+
+    返回 (类目内价格分位, 类目中位价, 类目组内价格分位)，口径与 all 模式的 rank(pct=True) / median 相同，
+    只是参照集合按批次截止。价格缺失的商品分位为 NaN。
+    """
+    n = len(tmp)
+    pct_c, med_c, pct_g = np.full(n, np.nan), np.full(n, np.nan), np.full(n, np.nan)
+    for k in sorted(set(bnum[~np.isnan(bnum)].tolist())):
+        ref = bnum <= k
+        idx = np.where(bnum == k)[0]
+        sub = tmp[ref]
+        sel = (bnum == k)[ref]
+        pct_c[idx] = sub.groupby("cate")["p"].rank(pct=True).values[sel]
+        med_c[idx] = sub.groupby("cate")["p"].transform("median").values[sel]
+        pct_g[idx] = sub.groupby("cg")["p"].rank(pct=True).values[sel]
+    return pct_c, med_c, pct_g
+
+
+def _asof_shop_price(shop, cate, price, bnum):
+    """店铺价格定位：同店、listing_batch ≤ Bk 的有价商品（含本批次、含自身）的统计。
+
+    价格缺失（无站内比价）是结构性的、不可从商品自身插补；但约一半价格缺失商品所在的店铺
+    有其他带价格的商品，店铺整体的价格定位可以作为补充信号。只用无标签特征、按批次截止。
+    列：sp_n_priced / sp_share_priced / sp_logp_med / sp_rel_med / sp_rel_fill
+    """
+    n = len(price)
+    out = {c: np.full(n, np.nan) for c in ("sp_n_priced", "sp_share_priced", "sp_logp_med",
+                                           "sp_rel_med", "sp_rel_fill")}
+    lp = np.log1p(price)
+    for k in sorted(set(bnum[~np.isnan(bnum)].tolist())):
+        ref = bnum <= k
+        idx = np.where(bnum == k)[0]
+        sub = pd.DataFrame({"shop": shop[ref], "cate": cate[ref], "lp": lp[ref]})
+        sub["rel"] = sub["lp"] - sub.groupby("cate")["lp"].transform("median")
+        g = sub.groupby("shop")
+        stat = pd.DataFrame({
+            "n_all": g.size(),
+            "n_priced": g["lp"].count(),
+            "lp_med": g["lp"].median(),
+            "rel_med": g["rel"].median(),
+        })
+        rel_self = sub["rel"].values[(bnum == k)[ref]]
+        s = stat.reindex(shop[idx])
+        out["sp_n_priced"][idx] = s["n_priced"].values
+        out["sp_share_priced"][idx] = (s["n_priced"] / s["n_all"]).values
+        out["sp_logp_med"][idx] = s["lp_med"].values
+        out["sp_rel_med"][idx] = s["rel_med"].values
+        out["sp_rel_fill"][idx] = np.where(np.isnan(rel_self), s["rel_med"].values, rel_self)
+    return pd.DataFrame(out)
+
+
 # ---------------------------------------------------------------- 目标编码
 def _te_stats(keys, y, prior_gain, prior_sa, m):
     df = pd.DataFrame({"k": keys, "g": GAIN_VEC[y] / 15.0, "sa": (y <= 1).astype(float)})
@@ -189,16 +242,29 @@ def build_features(train, test, aux, cfg, test_hist_lag=0):
         F["n_tokens"] = allx["attr_vals"].map(lambda s: len(_tokens(s)) if s else np.nan).values
         F["is_complete"] = to_num(allx["is_complete"]).values
 
+    bnum = batch_num(allx["listing_batch"].values).values
+    price = to_num(allx["price"]).values
+
     if "price" in groups:
-        price = to_num(allx["price"]).values
         F["has_price_ref"] = to_num(allx["has_price_ref"]).values
         F["log_price"] = np.log1p(price)
         tmp = pd.DataFrame({"cate": allx["cate_code"].values, "p": price,
                             "cg": allx["cate_group"].values})
-        F["price_pct_cate"] = tmp.groupby("cate")["p"].rank(pct=True).values
-        med = tmp.groupby("cate")["p"].transform("median").values
-        F["log_price_rel_cate"] = np.log1p(price) - np.log1p(med)
-        F["price_pct_group"] = tmp.groupby("cg")["p"].rank(pct=True).values
+        if cfg["price_ref"] == "asof":
+            pct_c, med, pct_g = _asof_price_stats(tmp, bnum)
+            F["price_pct_cate"] = pct_c
+            F["log_price_rel_cate"] = np.log1p(price) - np.log1p(med)
+            F["price_pct_group"] = pct_g
+        else:  # all：ITER-09 及以前的行为，逐位保留
+            F["price_pct_cate"] = tmp.groupby("cate")["p"].rank(pct=True).values
+            med = tmp.groupby("cate")["p"].transform("median").values
+            F["log_price_rel_cate"] = np.log1p(price) - np.log1p(med)
+            F["price_pct_group"] = tmp.groupby("cg")["p"].rank(pct=True).values
+
+    if "shop_price" in groups:
+        sp = _asof_shop_price(allx["shop_id"].values, allx["cate_code"].values, price, bnum)
+        for c in sp.columns:
+            F[c] = sp[c].values
 
     if "shop_snapshot" in groups:
         F["score_band"] = allx["score_band"].map(SCORE_BAND_LO).astype(float).values
@@ -290,5 +356,13 @@ def build_features(train, test, aux, cfg, test_hist_lag=0):
             Xte["txt_p_" + t] = te[:, j]
         Xtr["txt_egain"] = tr @ GAIN_VEC / 15.0
         Xte["txt_egain"] = te @ GAIN_VEC / 15.0
+
+    drop = list(cfg.get("drop_features") or [])
+    if drop:
+        missing = [c for c in drop if c not in Xtr.columns]
+        if missing:
+            raise KeyError("drop_features 里的列不存在: %s" % missing)
+        Xtr, Xte = Xtr.drop(columns=drop), Xte.drop(columns=drop)
+        cat_cols = [c for c in cat_cols if c not in drop]
 
     return Xtr, y, Xte, cat_cols

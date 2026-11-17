@@ -177,6 +177,7 @@ def main():
     ap.add_argument("--set", action="append", help="配置覆盖，如 gbdt.num_leaves=15 / train_hist_lag=1")
     ap.add_argument("--drop-groups", default="", help="去掉的特征组，逗号分隔")
     ap.add_argument("--add-groups", default="", help="加上的可选特征组，逗号分隔（如 shop_hist_delta）")
+    ap.add_argument("--drop-features", default="", help="按列名去掉的特征，逗号分隔（如 is_complete）；等价于 drop_features 配置")
     ap.add_argument("--src", default=ROOT)
     ap.add_argument("--save-pred", action="store_true")
     ap.add_argument("--seeds", default="", help="逗号分隔的种子列表，如 1,2,3；为空则只用配置里的 seed")
@@ -193,6 +194,9 @@ def main():
         base = overrides.get("feature_groups", make_config()["feature_groups"])
         groups = [g for g in base if g not in drop]
         overrides["feature_groups"] = groups + [g for g in add if g not in groups]
+    dropf = [c.strip() for c in a.drop_features.split(",") if c.strip()]
+    if dropf:
+        overrides["drop_features"] = dropf
     cfg = make_config(overrides)
     pkg = load_package(a.src)
     folds = [f.strip() for f in a.folds.split(",") if f.strip()]
