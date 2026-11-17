@@ -67,3 +67,65 @@ def fit_predict_proba(Xtr, ytr, Xte, cat_cols, cfg):
     full = np.zeros((len(Xte), len(TIERS)))
     full[:, model.classes_] = P
     return full, backend, model
+
+
+# 相关度标签：S=4, A=3, B=2, C=1, D=0；label_gain 与评分口径的增益 15/7/3/1/0 一致
+RANK_LABEL_GAIN = [0, 1, 3, 7, 15]
+
+
+def fit_predict_rank(Xtr, ytr, Xte, cat_cols, cfg, query_tr):
+    """排序专用模型（ITER-04）。返回 (test_scores[n], 实际用到的模型名)。
+
+    rank_model=lambdarank：LightGBM lambdarank，查询组 = query_tr（训练集的 批次|shop_main_cate），
+        直接优化组内 NDCG，与分层 NDCG 的分组和增益一致；
+    rank_model=regression：回归期望增益 gain/15。
+    sklearn 后端没有 lambdarank，统一退回 regression（info 里会写明）。
+    分数尺度无意义，pipeline 只用它的组内/全局顺序（百分位）。
+    """
+    import pandas as pd
+
+    kind = cfg["rank_model"]
+    backend = resolve_backend(cfg["backend"])
+    g, rk = cfg["gbdt"], cfg["rank"]
+    keep = [c for c in Xtr.columns if Xtr[c].notna().any()]
+    Xtr, Xte = Xtr[keep], Xte[keep]
+    cats = [c for c in cat_cols if c in keep]
+    y_gain = np.array([15.0, 7.0, 3.0, 1.0, 0.0])[ytr] / 15.0
+    if backend == "lightgbm":
+        import lightgbm as lgb
+        common = dict(
+            n_estimators=rk["n_estimators"] or g["n_estimators"],
+            learning_rate=rk["learning_rate"] or g["learning_rate"],
+            num_leaves=g["num_leaves"], min_child_samples=g["min_child_samples"],
+            subsample=g["subsample"], subsample_freq=1, colsample_bytree=g["colsample_bytree"],
+            reg_lambda=g["reg_lambda"], random_state=cfg["seed"], n_jobs=cfg["n_threads"],
+            deterministic=True, force_row_wise=True, verbose=-1,
+        )
+        if kind == "lambdarank":
+            codes, _ = pd.factorize(pd.Series(query_tr, dtype=object), sort=True)
+            order = np.argsort(codes, kind="mergesort")  # 稳定排序：同组连续、组内保持原顺序
+            sizes = np.bincount(codes[order])
+            sizes = sizes[sizes > 0]
+            assert sizes.sum() == len(order)
+            model = lgb.LGBMRanker(objective="lambdarank", label_gain=RANK_LABEL_GAIN,
+                                   lambdarank_truncation_level=rk["truncation_level"], **common)
+            model.fit(Xtr.iloc[order], (4 - ytr)[order], group=sizes, categorical_feature=cats)
+            used = "lightgbm-lambdarank"
+        else:
+            model = lgb.LGBMRegressor(objective="regression", **common)
+            model.fit(Xtr, y_gain, categorical_feature=cats)
+            used = "lightgbm-regression"
+        return np.asarray(model.predict(Xte), dtype=float), used
+    from sklearn.ensemble import HistGradientBoostingRegressor
+    mask = np.array([c in cats for c in Xtr.columns])
+    model = HistGradientBoostingRegressor(
+        max_iter=rk["n_estimators"] or g["n_estimators"],
+        learning_rate=rk["learning_rate"] or g["learning_rate"],
+        max_leaf_nodes=g["num_leaves"], min_samples_leaf=g["min_child_samples"],
+        l2_regularization=g["reg_lambda"], max_features=g["colsample_bytree"],
+        categorical_features=mask if mask.any() else None, early_stopping=False,
+        random_state=cfg["seed"],
+    )
+    model.fit(Xtr.values, y_gain)
+    used = "sklearn-regression" + ("(lambdarank 回退)" if kind == "lambdarank" else "")
+    return np.asarray(model.predict(Xte.values), dtype=float), used

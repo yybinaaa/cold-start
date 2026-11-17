@@ -11,25 +11,38 @@ import copy
 
 import numpy as np
 import pandas as pd
+from scipy.stats import rankdata
 
 from .calibration import apply_calibration, fit_calibration, select_margin
 from .data import TIERS, batch_num
 from .decision import decision_gap, decisions_from_proba, scores_from_proba
 from .features import TIER_TO_Y, build_features
-from .model import fit_predict_proba
+from .model import fit_predict_proba, fit_predict_rank
 
 
-def fit_bagged(train, test, aux, cfg, test_hist_lag=0, n_bags=None):
+def _pct(s):
+    """全局百分位（并列取平均名次），只保留顺序信息。"""
+    return rankdata(s, method="average") / float(len(s))
+
+
+def fit_bagged(train, test, aux, cfg, test_hist_lag=0, n_bags=None, with_rank=True):
+    """返回 (P 平均[n,5], 排序模型百分位平均[n] 或 None, backend, 特征列, 排序模型名)。"""
     n_bags = int(cfg["n_bags"] if n_bags is None else n_bags)
-    Ps, backend, cols = [], None, None
+    use_rank = with_rank and cfg["rank_model"] != "none"
+    query = (train["listing_batch"] + "|" + train["shop_main_cate"]).values if use_rank else None
+    Ps, Rs, backend, cols, rank_used = [], [], None, None, None
     for i in range(n_bags):
         c = copy.deepcopy(cfg)
         c["seed"] = int(cfg["seed"]) + 1000 * i
         Xtr, ytr, Xte, cat_cols = build_features(train, test, aux, c, test_hist_lag=test_hist_lag)
         P, backend, _ = fit_predict_proba(Xtr, ytr, Xte, cat_cols, c)
         Ps.append(P)
+        if use_rank:
+            s, rank_used = fit_predict_rank(Xtr, ytr, Xte, cat_cols, c, query)
+            Rs.append(_pct(s))
         cols = list(Xtr.columns)
-    return np.mean(Ps, axis=0), backend, cols
+    R = np.mean(Rs, axis=0) if Rs else None
+    return np.mean(Ps, axis=0), R, backend, cols, rank_used
 
 
 def _truncate_aux(aux, k):
@@ -41,45 +54,74 @@ def _truncate_aux(aux, k):
 
 
 def nested_predictions(train, aux, cfg):
-    """训练集内部的嵌套时间预测。返回 (P[n,5], y[n], 用到的批次列表)；没有可用折时返回 (None, None, [])。"""
+    """训练集内部的嵌套时间预测。
+
+    返回 (P[n,5], y[n], 用到的批次列表, 合作模式[n])；没有可用折时返回 (None, None, [], None)。
+    嵌套只服务于决策校准，不训练排序模型。
+    """
     cc = cfg["calib"]
     gap, min_tb = int(cc["gap"]), int(cc["min_train_batches"])
     b = batch_num(train["listing_batch"].values).values
     sub_cfg = copy.deepcopy(cfg)
     sub_cfg["calibration"], sub_cfg["margin_mode"] = "none", "fixed"
-    Ps, ys, used = [], [], []
+    Ps, ys, used, segs = [], [], [], []
     for k in sorted(set(b.tolist())):
         fit_mask = b <= k - 1 - gap
         if len(set(b[fit_mask].tolist())) < min_tb:
             continue
         sub_tr = train[fit_mask].reset_index(drop=True)
         sub_te_full = train[b == k].reset_index(drop=True)
-        P, _, _ = fit_bagged(sub_tr, sub_te_full.drop(columns=["tier"]), _truncate_aux(aux, k), sub_cfg,
-                             test_hist_lag=gap, n_bags=cc["n_bags"])
+        P, _, _, _, _ = fit_bagged(sub_tr, sub_te_full.drop(columns=["tier"]), _truncate_aux(aux, k), sub_cfg,
+                                   test_hist_lag=gap, n_bags=cc["n_bags"], with_rank=False)
         Ps.append(P)
         ys.append(sub_te_full["tier"].map(TIER_TO_Y).values.astype(int))
+        segs.append(sub_te_full["fulfillment_mode"].values)
         used.append("B%02d" % int(k))
     if not Ps:
-        return None, None, []
-    return np.vstack(Ps), np.concatenate(ys), used
+        return None, None, [], None
+    return np.vstack(Ps), np.concatenate(ys), used, np.concatenate(segs)
+
+
+def _segments(fulfillment):
+    """calib_by=fulfillment 的分组：全托管 vs 非全托管（半托管与自运营样本少、分布相近，合并）。"""
+    return np.where(np.asarray(fulfillment) == "全托管", "full", "other")
+
+
+def calibrate_by_segment(P, seg, Pn, yn, segn, cfg):
+    """分组拟合校准器并分别作用到 P（测试）与 Pn（嵌套样本，供选阈值）。返回 (P', Pn', params)。"""
+    mode = cfg["calibration"]
+    glob = fit_calibration(Pn, yn, mode)
+    params = {"global": glob}
+    P_out, Pn_out = apply_calibration(P, glob), apply_calibration(Pn, glob)
+    if cfg["calib_by"] == "none":
+        return P_out, Pn_out, glob
+    for name in ("full", "other"):
+        mn = segn == name
+        if mn.sum() < int(cfg["calib_min_rows"]):
+            params[name] = "global"
+            continue
+        p = fit_calibration(Pn[mn], yn[mn], mode)
+        params[name] = p
+        mt = seg == name
+        P_out[mt] = apply_calibration(P[mt], p)
+        Pn_out[mn] = apply_calibration(Pn[mn], p)
+    return P_out, Pn_out, params
 
 
 def run(train, test, aux, cfg, test_hist_lag=0):
     """返回 (pred_df, info)。pred_df 列：item_id, score, decision, p_S..p_D（决策用概率）, gap。"""
-    P, backend, cols = fit_bagged(train, test, aux, cfg, test_hist_lag=test_hist_lag)
-    info = {"backend": backend, "n_features": len(cols), "features": cols,
+    P, R, backend, cols, rank_used = fit_bagged(train, test, aux, cfg, test_hist_lag=test_hist_lag)
+    info = {"backend": backend, "n_features": len(cols), "features": cols, "rank_model": rank_used,
             "calibration": None, "margin": float(cfg["decision_margin"]), "nested_batches": []}
 
     P_dec, margin = P, float(cfg["decision_margin"])
     if cfg["calibration"] != "none" or cfg["margin_mode"] == "nested":
-        Pn, yn, used = nested_predictions(train, aux, cfg)
+        Pn, yn, used, segn = nested_predictions(train, aux, cfg)
         info["nested_batches"] = used
         if Pn is not None:
-            params = None
             if cfg["calibration"] != "none":
-                params = fit_calibration(Pn, yn, cfg["calibration"])
-                P_dec = apply_calibration(P, params)
-                Pn = apply_calibration(Pn, params)
+                P_dec, Pn, params = calibrate_by_segment(
+                    P, _segments(test["fulfillment_mode"].values), Pn, yn, _segments(segn), cfg)
                 info["calibration"] = params
             if cfg["margin_mode"] == "nested":
                 cc = cfg["calib"]
@@ -90,7 +132,13 @@ def run(train, test, aux, cfg, test_hist_lag=0):
 
     P_score = P_dec if cfg["calib"]["apply_to_score"] else P
     pred = pd.DataFrame({"item_id": test["item_id"].values})
-    pred["score"] = np.round(scores_from_proba(P_score), 6)
+    if R is None:
+        pred["score"] = np.round(scores_from_proba(P_score), 6)
+    else:
+        # 排序模型与期望增益按百分位混合（两者尺度不可比，只用顺序）
+        w = float(cfg["rank_weight"])
+        mixed = w * R + (1.0 - w) * _pct(scores_from_proba(P_score))
+        pred["score"] = np.round(mixed, 6)
     pred["decision"] = decisions_from_proba(P_dec, margin)
     for j, t in enumerate(TIERS):
         pred["p_" + t] = P_dec[:, j]
