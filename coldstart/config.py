@@ -18,6 +18,7 @@ FEATURE_GROUPS = [
 # 可选特征组：默认不启用，用 validate.py --add-groups 或 feature_groups 覆盖打开
 OPTIONAL_FEATURE_GROUPS = [
     "shop_hist_delta",  # ITER-06：店铺历史动态（命中率 / GMV 相对上次快照的变化、最近一批新上款数）
+    "shop_price",       # ITER-10：店铺价格定位（同店、batch ≤ 当前批次的有价商品），价格缺失的商品也能拿到
 ]
 
 DEFAULT_CONFIG = {
@@ -31,6 +32,13 @@ DEFAULT_CONFIG = {
     "train_hist_lag": 0,
     # 随机把这部分训练样本的店铺历史抹成"无历史"，逼模型学会不靠历史判断
     "cold_mask_frac": 0.0,
+    # ITER-10：价格分位 / 类目中位价的参照样本。
+    #   all  = train+test 全部批次（ITER-09 及以前的行为）。对训练商品会用到更晚批次商品的价格，
+    #          与 README §7"无标签特征工程只能取 batch ≤ 当前批次的行"的字面要求不符；
+    #   asof = 对批次 Bk 的商品只用 listing_batch ≤ Bk 的商品做参照（合规写法）。
+    "price_ref": "all",
+    # ITER-10：构建完特征后按列名精确去掉的特征（名字必须存在，防止拼错后静默无效）
+    "drop_features": [],
     "oof_folds": 5,
     "te_smoothing": 20.0,
     # analyzer（ITER-04）：token = 按"；"切出的整段属性词（原行为）| char = 字符 2–3 gram | token_char = 两者拼接
@@ -111,6 +119,10 @@ def make_config(overrides=None):
     unknown = [g for g in cfg["feature_groups"] if g not in FEATURE_GROUPS + OPTIONAL_FEATURE_GROUPS]
     if unknown:
         raise KeyError("未知特征组: %s" % unknown)
+    if cfg["price_ref"] not in ("all", "asof"):
+        raise ValueError("price_ref=%r 不在 all / asof 中" % cfg["price_ref"])
+    if not isinstance(cfg["drop_features"], list):
+        raise ValueError("drop_features 必须是列名列表")
     for key, allowed in CHOICES.items():
         if cfg[key] not in allowed:
             raise ValueError("%s=%r 不在可选值 %s 中" % (key, cfg[key], allowed))
