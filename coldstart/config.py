@@ -44,7 +44,7 @@ DEFAULT_CONFIG = {
     "decision_margin": 0.0,
     # ---- ITER-02 引入的开关，ITER-03 默认采用 vector 决策校准 ----
     # 多种子平均：第 i 个子模型 seed = seed + 1000·i（同时改变 OOF 切分与 GBDT 随机性），概率取平均
-    "n_bags": 1,
+    "n_bags": 5,
     # OOF 切分方式（目标编码与文本共用）：random | group_shop_batch | group_shop
     "oof_scheme": "random",
     # 文本测试集概率：refit（全量重拟合）| fold_avg（K 个折内模型平均）
@@ -63,14 +63,14 @@ DEFAULT_CONFIG = {
         "margin_hi": 2.0,
         "margin_step": 0.05,
     },
-    # ---- ITER-04 新增开关（默认值 = ITER-03 行为）----
+    # ---- ITER-04 引入的开关，ITER-05 采用 50% LambdaRank 排序混合 ----
     # 决策校准按合作模式分组：none（全体一个校准器）| fulfillment（全托管 / 非全托管各一个）
     "calib_by": "none",
     "calib_min_rows": 500,  # 某组嵌套样本少于此数时该组退回全体校准器
     # 排序专用模型：none（排序分 = 五分类期望增益，原行为）| lambdarank | regression
-    "rank_model": "none",
+    "rank_model": "lambdarank",
     # 排序分 = rank_weight·百分位(排序模型) + (1-rank_weight)·百分位(期望增益)；rank_model=none 时不生效
-    "rank_weight": 1.0,
+    "rank_weight": 0.5,
     "rank": {
         "n_estimators": None,      # None = 沿用 gbdt.n_estimators
         "learning_rate": None,     # None = 沿用 gbdt.learning_rate
