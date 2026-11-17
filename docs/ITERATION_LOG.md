@@ -1089,7 +1089,7 @@ score_calib / rank_trees250 / rank_trees600 的配对Δ分别为 **−0.002953 /
 
 - **日期**：2026-11-17
 - **执行**：Codex
-- **Issue / 分支 / PR**：#19 / `iter-09/cold-signal-analysis` / 待创建
+- **Issue / 分支 / PR**：#19 / `iter-09/cold-signal-analysis` / [#20](https://github.com/yybinaaa/cold-start/pull/20)
 - **环境**：Python 3.9.6、numpy 1.26.4、pandas 2.2.3、scipy 1.13.1、scikit-learn 1.5.2、lightgbm 4.5.0、xgboost 2.1.4；backend=lightgbm。Windows 资源测量额外使用 psutil 7.2.2，仅用于实验观测。
 - **git commit**：`40e067d`（已合并 ITER-08 的最新 main，9 个正式结果均记录此来源）。
 
