@@ -393,7 +393,7 @@ public 两折平均去文本后，排序 **0.389875→0.410916**，决策 **0.12
 
 - **日期**：2026-11-17
 - **执行**：Codex
-- **Issue / 分支**：#7 / `iter-03/eval-switches`
+- **Issue / 分支 / PR**：#7 / `iter-03/eval-switches` / [#8](https://github.com/yybinaaa/cold-start/pull/8)
 - **环境**：Windows x64，Python 3.9.6、numpy 1.26.4、pandas 2.2.3、scipy 1.13.1、scikit-learn 1.5.2、lightgbm 4.5.0、xgboost 2.1.4。全部使用 lightgbm 后端。
 - **git commit**：`74100ff`（矩阵和补跑候选的输入代码）。默认改动为本 PR 中的 calibration 值。
 
