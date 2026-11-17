@@ -29,7 +29,12 @@ def fit_bagged(train, test, aux, cfg, test_hist_lag=0, n_bags=None, with_rank=Tr
     """返回 (P 平均[n,5], 排序模型百分位平均[n] 或 None, backend, 特征列, 排序模型名)。"""
     n_bags = int(cfg["n_bags"] if n_bags is None else n_bags)
     use_rank = with_rank and cfg["rank_model"] != "none"
-    query = (train["listing_batch"] + "|" + train["shop_main_cate"]).values if use_rank else None
+    query = None
+    if use_rank:
+        if cfg["rank"]["query"] == "batch":
+            query = train["listing_batch"].values
+        else:
+            query = (train["listing_batch"] + "|" + train["shop_main_cate"]).values
     Ps, Rs, backend, cols, rank_used = [], [], None, None, None
     for i in range(n_bags):
         c = copy.deepcopy(cfg)

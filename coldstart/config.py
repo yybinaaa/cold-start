@@ -15,6 +15,11 @@ FEATURE_GROUPS = [
     "target_enc",      # 类目等低风险键的 OOF 目标编码（不含 shop_id）
 ]
 
+# 可选特征组：默认不启用，用 validate.py --add-groups 或 feature_groups 覆盖打开
+OPTIONAL_FEATURE_GROUPS = [
+    "shop_hist_delta",  # ITER-06：店铺历史动态（命中率 / GMV 相对上次快照的变化、最近一批新上款数）
+]
+
 DEFAULT_CONFIG = {
     "seed": 2026,
     "n_threads": 1,
@@ -75,6 +80,9 @@ DEFAULT_CONFIG = {
         "n_estimators": None,      # None = 沿用 gbdt.n_estimators
         "learning_rate": None,     # None = 沿用 gbdt.learning_rate
         "truncation_level": 100,   # lambdarank 截断位置，与 NDCG@100 对齐
+        # 查询组（ITER-06）：batch_cate = 批次×shop_main_cate（与分层 NDCG 一致，ITER-05 默认）
+        #                   batch      = 整个批次（分数跨类目可比，与跨类目成池的新店 NDCG 一致）
+        "query": "batch_cate",
     },
 }
 
@@ -100,7 +108,7 @@ def make_config(overrides=None):
         if parts[-1] not in node:
             raise KeyError("未知配置项: %s" % key)
         node[parts[-1]] = val
-    unknown = [g for g in cfg["feature_groups"] if g not in FEATURE_GROUPS]
+    unknown = [g for g in cfg["feature_groups"] if g not in FEATURE_GROUPS + OPTIONAL_FEATURE_GROUPS]
     if unknown:
         raise KeyError("未知特征组: %s" % unknown)
     for key, allowed in CHOICES.items():
@@ -112,4 +120,6 @@ def make_config(overrides=None):
         raise ValueError("text.analyzer=%r 不在 token / char / token_char 中" % cfg["text"]["analyzer"])
     if not 0.0 <= float(cfg["rank_weight"]) <= 1.0:
         raise ValueError("rank_weight 必须在 [0, 1]")
+    if cfg["rank"]["query"] not in ("batch_cate", "batch"):
+        raise ValueError("rank.query=%r 不在 batch_cate / batch 中" % cfg["rank"]["query"])
     return cfg

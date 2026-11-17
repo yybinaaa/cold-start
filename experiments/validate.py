@@ -41,7 +41,7 @@ sys.path.insert(0, ROOT)
 
 import evaluate as ev  # noqa: E402  官方口径
 from coldstart import pipeline  # noqa: E402
-from coldstart.config import FEATURE_GROUPS, make_config  # noqa: E402
+from coldstart.config import FEATURE_GROUPS, OPTIONAL_FEATURE_GROUPS, make_config  # noqa: E402
 from coldstart.data import GAIN, TIERS, batch_name, batch_num, load_package  # noqa: E402
 
 SCENARIO_WEIGHT = {"public": 0.3, "hidden": 0.7}
@@ -164,6 +164,7 @@ def main():
     ap.add_argument("--scenarios", default="public,hidden")
     ap.add_argument("--set", action="append", help="配置覆盖，如 gbdt.num_leaves=15 / train_hist_lag=1")
     ap.add_argument("--drop-groups", default="", help="去掉的特征组，逗号分隔")
+    ap.add_argument("--add-groups", default="", help="加上的可选特征组，逗号分隔（如 shop_hist_delta）")
     ap.add_argument("--src", default=ROOT)
     ap.add_argument("--save-pred", action="store_true")
     ap.add_argument("--seeds", default="", help="逗号分隔的种子列表，如 1,2,3；为空则只用配置里的 seed")
@@ -171,11 +172,15 @@ def main():
 
     overrides = parse_set(a.set)
     drop = [g for g in a.drop_groups.split(",") if g]
-    if drop:
-        bad = [g for g in drop if g not in FEATURE_GROUPS]
+    add = [g for g in a.add_groups.split(",") if g]
+    if drop or add:
+        bad = [g for g in drop if g not in FEATURE_GROUPS] + \
+              [g for g in add if g not in FEATURE_GROUPS + OPTIONAL_FEATURE_GROUPS]
         if bad:
-            sys.exit("未知特征组: %s（可选 %s）" % (bad, FEATURE_GROUPS))
-        overrides["feature_groups"] = [g for g in FEATURE_GROUPS if g not in drop]
+            sys.exit("未知特征组: %s（可选 %s + %s）" % (bad, FEATURE_GROUPS, OPTIONAL_FEATURE_GROUPS))
+        base = overrides.get("feature_groups", make_config()["feature_groups"])
+        groups = [g for g in base if g not in drop]
+        overrides["feature_groups"] = groups + [g for g in add if g not in groups]
     cfg = make_config(overrides)
     pkg = load_package(a.src)
     folds = [f.strip() for f in a.folds.split(",") if f.strip()]
