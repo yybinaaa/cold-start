@@ -40,6 +40,35 @@ DEFAULT_CONFIG = {
     },
     # 放行条件：E[驳回代价] - E[放行代价] >= decision_margin（0 = 纯贝叶斯决策）
     "decision_margin": 0.0,
+    # ---- ITER-02 新增开关（默认值 = ITER-01 行为）----
+    # 多种子平均：第 i 个子模型 seed = seed + 1000·i（同时改变 OOF 切分与 GBDT 随机性），概率取平均
+    "n_bags": 1,
+    # OOF 切分方式（目标编码与文本共用）：random | group_shop_batch | group_shop
+    "oof_scheme": "random",
+    # 文本测试集概率：refit（全量重拟合）| fold_avg（K 个折内模型平均）
+    "text_test": "refit",
+    # 决策用概率的校准：none | bias（各档偏置，处理先验漂移）| vector（温度 + 各档偏置）
+    "calibration": "none",
+    # 决策阈值：fixed（用 decision_margin）| nested（在训练集内部的嵌套时间预测上选代价最小的阈值）
+    "margin_mode": "fixed",
+    "calib": {
+        # 嵌套时间切分：预测训练集里的批次 k 时，用 batch <= k-1-gap 训练、测试样本店铺历史滞后 gap 批
+        "gap": 0,
+        "min_train_batches": 1,
+        "n_bags": 1,             # 嵌套子模型的种子数（控制耗时）
+        "apply_to_score": False,  # True 时排序分也用校准后的概率；默认只校准决策
+        "margin_lo": -2.0,
+        "margin_hi": 2.0,
+        "margin_step": 0.05,
+    },
+}
+
+CHOICES = {
+    "backend": ("auto", "lightgbm", "sklearn"),
+    "oof_scheme": ("random", "group_shop_batch", "group_shop"),
+    "text_test": ("refit", "fold_avg"),
+    "calibration": ("none", "bias", "vector"),
+    "margin_mode": ("fixed", "nested"),
 }
 
 
@@ -57,4 +86,9 @@ def make_config(overrides=None):
     unknown = [g for g in cfg["feature_groups"] if g not in FEATURE_GROUPS]
     if unknown:
         raise KeyError("未知特征组: %s" % unknown)
+    for key, allowed in CHOICES.items():
+        if cfg[key] not in allowed:
+            raise ValueError("%s=%r 不在可选值 %s 中" % (key, cfg[key], allowed))
+    if int(cfg["n_bags"]) < 1 or int(cfg["calib"]["n_bags"]) < 1:
+        raise ValueError("n_bags 必须 >= 1")
     return cfg

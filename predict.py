@@ -38,8 +38,9 @@ def main():
     # 终评：测试样本店铺历史取自身批次行（沙箱 B07 行 = B05 末状态，无需额外滞后）
     pred, info = pipeline.run(d["train"], d["test"], aux, cfg, test_hist_lag=0)
     pipeline.write_submission(pred, a.out)
-    print("已写入 %s（%d 行，backend=%s，%d 个特征，%.1fs）"
-          % (a.out, len(pred), info["backend"], info["n_features"], time.time() - t0))
+    print("已写入 %s（%d 行，backend=%s，%d 个特征，n_bags=%d，calibration=%s，margin=%+.2f，%.1fs）"
+          % (a.out, len(pred), info["backend"], info["n_features"], cfg["n_bags"], cfg["calibration"],
+             info["margin"], time.time() - t0))
 
 
 if __name__ == "__main__":

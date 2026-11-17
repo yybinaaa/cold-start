@@ -33,7 +33,8 @@ Python **3.9.6**、numpy **1.26.4**、pandas **2.2.3**、scipy **1.13.1**、scik
 1. 领取 issue（标题 `ITER-XX ...`），从最新 `main` 建分支 `iter-XX/<desc>`。
 2. 按 issue 步骤执行。实验一律走 `experiments/validate.py`（验证协议见日志 §1.2，**不得私自改协议**），tag 用 `ITERXX_<简述>`。
 3. 并行跑实验时，并行进程数 ≤ CPU 核数（每个进程都是单线程）。
-4. 汇总：`python3 experiments/summarize.py --ref <基准tag> --glob 'ITERXX_*'`。
+4. 汇总：`python3 experiments/summarize.py --ref <基准tag> --glob 'ITERXX_*'`。ITER-02 起，比较改动时实验和基准都用 `--seeds 1,2,3`，按日志 §1.3 的"配对多种子判定"下结论。
+   - 要改默认配置时，先用 `python3 experiments/time_config.py --data-dir <public data-dir> --set ...` 测候选配置的耗时与确定性，改完后再跑 `selfcheck.sh`。
 5. 更新 `docs/ITERATION_LOG.md`：总览表加行、§4 按模板追加条目、新事实 / 被证伪的假设追加到 §3。
 6. 改了 `coldstart/` 或 `predict.py` 的，提交前必须跑 `bash experiments/selfcheck.sh` 并全部通过。
 7. 提交 `experiments/results/ITERXX_*.json`（不要提交 `experiments/preds/`、临时 data-dir、真值文件）。
