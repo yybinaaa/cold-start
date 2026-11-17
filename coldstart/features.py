@@ -229,6 +229,30 @@ def build_features(train, test, aux, cfg, test_hist_lag=0):
         F["hist_hit_smooth"] = (np.nan_to_num(hit) * cum + prior * 5.0) / (cum + 5.0)
         F["hist_gmv_band"] = gmv
 
+    if "shop_hist_delta" in groups:
+        # ITER-06：店铺历史的动态（本次快照 vs 上一次快照）。两次 join 都走 join_shop_hist，
+        # 上一次快照 = 再滞后一批，所以同样不会越过上架批次。
+        lag = np.where(is_tr, cfg["train_hist_lag"], test_hist_lag)
+        cur = join_shop_hist(allx, aux["shop_hist"], lag)
+        prev = join_shop_hist(allx, aux["shop_hist"], lag + 1)
+        c_cum, p_cum = cur["cum_sku"].values.copy(), prev["cum_sku"].values.copy()
+        c_hit, p_hit = cur["hit_rate"].values.copy(), prev["hit_rate"].values.copy()
+        c_gmv, p_gmv = cur["gmv_band"].values.copy(), prev["gmv_band"].values.copy()
+        frac = cfg["cold_mask_frac"]
+        if frac > 0:  # 与 shop_hist 组用同一个掩码（同 seed、同抽样顺序）
+            rng = np.random.RandomState(seed + 7)
+            mask = is_tr & (rng.rand(len(allx)) < frac)
+            for arr in (c_cum, p_cum, c_gmv, p_gmv):
+                arr[mask] = 0.0
+            c_hit[mask], p_hit[mask] = np.nan, np.nan
+        new_sku = c_cum - p_cum
+        F["hd_has_prev"] = (p_cum > 0).astype(float)
+        F["hd_hit_prev"] = p_hit
+        F["hd_hit_delta"] = c_hit - p_hit
+        F["hd_gmv_delta"] = np.where((c_cum > 0) & (p_cum > 0), c_gmv - p_gmv, np.nan)
+        F["hd_new_sku"] = new_sku
+        F["hd_new_sku_share"] = np.where(c_cum > 0, new_sku / np.maximum(c_cum, 1.0), np.nan)
+
     if "category_trend" in groups:
         ct = join_cat_trend(allx, aux["cat_trend"])
         for c in ct.columns:
