@@ -83,6 +83,7 @@
 | ITER-08 | 2026-11-17 | – | 代码：新店 / 老店分开的决策诊断、任意指标的配对表、资源检查脚本；记录三个决策原型的负面结论（F34–F36、H6），默认不变 | sklearn | – | – | – | – | 否 |
 | ITER-09 | 2026-11-17 | ITER09_ref | 当前默认的 9 组五种子消融；分开分析新老店信号、代价与资源，默认不变 | lightgbm | +0.3379 | +0.3111 | +0.3191 | +0.0000 | 否 |
 | ITER-10 | 2026-11-17 | – | 代码：缺失值处理开关——价格参照按批次截止 `price_ref`（合规修复）、`drop_features`、可选组 `shop_price`；默认不变（sklearn 冒烟见 F46） | sklearn | – | – | – | – | 否 |
+| ITER-11 | 2026-11-18 | ITER11_asof | 六配置＋无价格对照，五种子；仅采用 asof 合规修复 | lightgbm | +0.3405 | +0.3123 | +0.3208 | +0.0016 | 是（合规特例） |
 
 ---
 
@@ -135,7 +136,7 @@
 | F35 | 事实 | 两种"更灵活的决策方法"表现出同一模式（相对 vector，决策增量）：① 多分类 LR 校准：hidden·B04 +0.061、hidden·B05 +0.017、public·B04 +0.012、public·B05 −0.037；② 代价加权二分类（正类 S/A 权重 12/8，负类 C/D 权重 3/4，B 权重 0，阈值在嵌套预测上选为 0.26）：hidden·B04 +0.057、hidden·B05 +0.003、public·B04 −0.025、public·B05 −0.031；阈值固定 0.5 时四折全部大幅变差（该分类器未校准）。收益几乎全来自 hidden·B04，而它的训练集只有 B01–B02，vector 只能用 1 个嵌套批次拟合。终评 B07 的训练窗口是 B01–B05、有 4 个嵌套批次，更接近 public·B05 / hidden·B05，这两类方法**预计在终评上无效**，不进入 Codex 矩阵。 | ITER-08 |
 | F36 | 事实 | 新店的决策明显弱于老店（sklearn 冒烟，`n_bags=1`，B05，种子 1、2）：按不截断的决策增量（同官方口径，分母为该子集的地板代价−最优代价），新店 0.087–0.097，老店 0.22–0.26；新店放行率 0.39，老店 0.68。去掉 `shop_snapshot` 后新店决策 +0.052（2/2），新店 NDCG −0.007。只是冒烟，留待 ITER-09 用 5 种子确认。 | ITER-08 |
 | F37 | 事实 | 官方五种子消融中，保留 shop_snapshot 对新店 NDCG / AUC 贡献 +0.011496 / +0.005958，保留 target_enc 对新店决策贡献 +0.042144，均满足配对规则。快照排序收益集中 B04，B05 两种场景均反向。 | ITER-09 |
-| F38 | 事实 | 价格组对全体分层 NDCG 贡献 +0.010513，有效；对新店 NDCG 贡献 −0.007787，5/5 负向、hidden −0.005909，有害。整组删除价格的综合差 −0.005117 仍判持平，不能据新店单项直接删除整组。 | ITER-09 |
+| F38 | 事实 | 在 ITER-09 的 price_ref=all 历史组合中，价格组对全体分层 NDCG 贡献 +0.010513，有效；对新店 NDCG 贡献 −0.007787，5/5 负向、hidden −0.005909，有害。整组删除价格的综合差 −0.005117 仍判持平。asof 的匹配复核见 F49。 | ITER-09 |
 | F39 | 事实 | 商品结构 / 类目趋势对老店决策贡献 +0.015656 / +0.014134，有效，新店三项均持平。shop_hist 的新店三项也均持平，全体分层贡献 +0.028648 有效。8 组对全体分层均有效；纯老店 AUC 只有快照的 +0.007056 越过本轮门槛。 | ITER-09 |
 | F40 | 事实 | 新店/老店的加权决策改善率为 0.132770 / 0.169548，四格中三格较低，hidden·B04 为 0.128604 > 0.101338。保留快照对新店决策的 public / hidden 差为 −0.040597 / +0.016911，加权 −0.000342，持平；F36 的快照决策损害没有整体复现。 | ITER-09 |
 | F41 | 事实 | 新店/老店模型放行率为 42.0633% / 68.5921%，各自地板为 41.4739% / 76.2865%；新店相对地板略多放。新店每件误拒 S/A / 误放 C/D 代价为 0.082330 / 0.268859，误放占可避免损失 76.5568%。20 单元的独立代价分解与原诊断字段一致。 | ITER-09 |
@@ -144,7 +145,13 @@
 | F44 | 事实 | 缺失大多是结构性事实，**不可插补**：① 属性缺失与合作模式严格对应，5,213 家店全部只有一种合作模式，无法从同店补；② 评分带缺失 10.2%（public 新店 25.2%、老店 5.4%），同店"时有时无"的情形里，有值的商品**全部来自更晚批次**（同店更早或同批次有值的 0 行），用来补等于读未来快照；在非全托管里是强负信号（新店 S+A 0.6% vs 5.8%、老店 2.4% vs 7.8%），在全托管里基本无作用；③ 商家分层"未知"从 B01–B04 的 2.4–4.4% 降到 B05/B06 的 0.1%/0.4%；④ 规模带、供应商分层、画像旗标在本包里**零缺失**，字典里的 `miss` / `-1` 实际没出现。价格缺失（54.6%，与 `has_price_ref=0` 等价）是唯一可能补充的：46.3% 的缺价商品所在店铺有其他带价商品，95.3% 的缺价商品所在叶子类目有带价商品。 | ITER-10 |
 | F45 | 事实 | **合规风险**：ITER-09 及以前的价格特征（`price_pct_cate` / `log_price_rel_cate` / `price_pct_group`）在 train+test **全部批次**上计算，训练商品会用到更晚批次商品的价格，与 README §7"无标签特征工程只能取 batch ≤ 当前批次的行"的字面要求不符（不涉及标签）。改为按批次截止（`price_ref=asof`）后，**测试商品的特征与原来逐位相同**，训练商品的类目内分位平均变动 0.066、相对类目中位价的对数差平均变动 0.114——原写法的训练特征带着"未来价格分布"，与测试时的口径不一致。 | ITER-10 |
 | F46 | 事实 | 本地冒烟（sklearn，`n_bags=1`，种子 1、2，4 个场景折；只看方向）：`price_ref=asof` 配对Δ +0.0037 ± 0.0014（2/2），hidden +0.0054，4 个 hidden 评估单元全正；去掉 `is_complete` +0.0039 ± 0.0002（2/2），hidden +0.0056，但单元间正负都有；asof + 店铺价格定位 −0.0022 ± 0.0003（0/2），相对单做 asof −0.0059，分层 NDCG −0.011。 | ITER-10 |
-| H7 | 待官方复核（本地被证伪） | "用同店带价商品给缺价商品补一个店铺价格定位能提分"。本地 0/2 且分层排序明显变差（F46），与 README"缺失本身是信号"一致：补出来的值把噪声带进了类目内排序。ITER-11 在官方环境复核一次。 | ITER-10 |
+| H7 | **被证伪（官方五种子）** | "用同店带价商品给缺价商品补一个店铺价格定位能提分"。本地线索见 F46；官方在匹配 asof 基础上的配对Δ=−0.007468、5/5 负向、hidden −0.007594；去掉 is_complete 后加入该组仍有害。结论针对本字段组与当前流水线，详见 F51。 | ITER-10 / ITER-11 |
+| F47 | 事实 | asof 相对 all 的 combined 配对Δ=+0.001629、σΔ=0.002123、4/5 正向、hidden +0.001191，常规持平；满足本轮合规特别规则的 −0.005 / hidden −0.005 下限，默认只切换 price_ref=asof。新 combined=0.320756。 | ITER-11 |
+| F48 | 事实 | asof 的新店决策配对Δ=+0.009022，门槛 0.006191、5/5 正向、hidden +0.007239，有效；新店 NDCG、全体分层 NDCG、老店决策变化 +0.001117 / +0.000930 / +0.001416，均持平。 | ITER-11 |
+| F49 | 事实 | 匹配无价格组对照下，asof 价格组对新店 NDCG 贡献 −0.006670，5/5 负向、有害，F38 的方向仍成立；全体分层 +0.011442、综合 +0.006745，均 5/5 正向、有效。额外无价格对照的 summary 与 ITER09_no_price 精确一致。 | ITER-11 |
+| F50 | 事实 | 去掉 is_complete 在 all / asof 上的综合配对Δ分别为 −0.001410 / −0.002206，均持平。asof 的 B05 上，半托管 / 自运营损失变化 +0.001149 / −0.000557，均只有 2/5 种子下降，未确认稳定改善。 | ITER-11 |
+| F51 | 事实 | 加入 shop_price 在匹配 asof / asof_no_iscomplete 基础上的配对Δ分别 −0.007468 / −0.006154，均 5/5 负向、hidden 退步、有害；对应全体分层 NDCG 退步 −0.014412 / −0.012655。H7 已经官方复核。 | ITER-11 |
+| F52 | 事实 | asof 候选两次公开集 96.1 / 100.0 秒、逐字节一致且均 ≤300 秒。改默认后完整自检通过，B05 默认 seed 2026 分数 0.371883540；公开集 96.9 / 98.7 秒、逐字节一致。默认仅 price_ref 一项变化，与正式 asof 配置精确匹配。 | ITER-11 |
 
 
 ---
@@ -1378,10 +1385,259 @@ PY
 
 ---
 
-### ITER-11 · 官方环境评估缺失值处理（价格按批次截止 / 去掉 is_complete / 店铺价格定位）（待执行）
+### ITER-11 · 官方环境评估缺失值处理（价格按批次截止 / 去掉 is_complete / 店铺价格定位）
 
+- **日期**：2026-11-18
 - **执行**：Codex
-- 记录按 §5 模板填写。
+- **Issue / 分支 / PR**：#23 / `iter-11/missing-handling-eval` / 待创建
+- **环境**：Python 3.9.6、numpy 1.26.4、pandas 2.2.3、scipy 1.13.1、scikit-learn 1.5.2、lightgbm 4.5.0、xgboost 2.1.4；全部 backend=lightgbm。
+- **git commit**：`4caa194`（完整输入提交 `4caa19475d17d32ad0b3c3dfa2ca1294f2861d0f`，包含 ITER-10）。
+
+**目标 / 假设**
+
+按本轮特别规则验证 `price_ref=asof` 合规修复，评估去掉 is_complete 与追加 shop_price 的边际效果，复核 F38/H7，并将独立分析文档更新到新价格口径。验证仍固定 B04/B05、public/hidden、种子 1–5 和 0.3/0.7 权重。
+
+**改动**
+
+| 文件 | 内容 |
+|---|---|
+| `coldstart/config.py` | 默认仅将 price_ref 从 all 改为 asof；其余参数及特征组不变 |
+| `experiments/results/ITER11_*.json` | 6 个矩阵配置，加 1 个 asof 无价格组对照；每个 5 种子、20 单元，共 140 单元 |
+| 四个结果 JSON | ref / no_iscomplete / asof / asof_no_iscomplete 追加 B05 分合作模式的聚合代价诊断，各 30 条；原字段不变 |
+| `ITER11_asof.json` | 另追加 20 单元的新老店成本分解，刷新独立文档的当前默认成本数据 |
+| `docs/COLD_START_SIGNALS.md` | 明确 ITER-09 表属于历史 all 口径，追加匹配 asof 价格贡献，更新当前默认的决策与成本数字 |
+| `docs/ITERATION_LOG.md` | 配对表、特别采用规则、Q1–Q3、H7 官方结论及前后验收 |
+
+没有修改官方文件、时间切分、评分或模型实现。额外的 `ITER11_asof_no_price` 是 Q1 的匹配对照，不作为本轮默认候选。矩阵四项仅在运行时追加 --save-pred，现已还原脚本；原始预测不提交。
+
+**命令与来源**
+
+矩阵在输入提交 4caa194、当时默认 price_ref=all 上执行。合并新默认后复现旧 ref/no_iscomplete 时，应显式覆盖 price_ref=all，不能直接把新默认当旧基准。
+
+```bash
+bash experiments/selfcheck.sh
+J=6 bash experiments/run_iter11.sh
+# 与矩阵并行的单线程匹配对照
+python3 experiments/validate.py --tag ITER11_asof_no_price --seeds 1,2,3,4,5 --set backend=lightgbm --set price_ref=asof --drop-groups price
+python3 experiments/summarize.py --ref ITER11_ref --glob 'ITER11_*' --metrics ndcg_cold,dec_sub_cold,ndcg_strat,dec_sub_warm
+python3 make_local_datadir.py --src . --out /tmp/o1_iter11_public --mode public
+python3 experiments/time_config.py --data-dir /tmp/o1_iter11_public --set price_ref=asof
+# 默认修改后
+bash experiments/selfcheck.sh
+```
+
+基线矩阵 6 路、额外对照 1 路，均单线程；全部成功。以下是重建诊断预测的完整命令，本次这些 --save-pred 参数已随矩阵执行，没有额外重复训练。显式 all 覆盖使改默认后的基准含义仍然明确。
+
+```bash
+python3 experiments/validate.py --tag ITER11_ref --seeds 1,2,3,4,5 --set backend=lightgbm --set price_ref=all --save-pred
+python3 experiments/validate.py --tag ITER11_no_iscomplete --seeds 1,2,3,4,5 --set backend=lightgbm --set price_ref=all --drop-features is_complete --save-pred
+python3 experiments/validate.py --tag ITER11_asof --seeds 1,2,3,4,5 --set backend=lightgbm --set price_ref=asof --save-pred
+python3 experiments/validate.py --tag ITER11_asof_no_iscomplete --seeds 1,2,3,4,5 --set backend=lightgbm --set price_ref=asof --drop-features is_complete --save-pred
+```
+
+**综合分配对判定**（配置减 ITER11_ref）
+
+| tag | public | hidden | combined | 配对Δ | σΔ | 门槛 | 正向 | hidden Δ | 常规判定 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| ITER11_ref | 0.337870 | 0.311095 | 0.319127 | +0.000000 | 0.000000 | 0.005000 | — | +0.000000 | 基准 |
+| ITER11_asof | 0.340520 | 0.312286 | 0.320756 | +0.001629 | 0.002123 | 0.005000 | 4/5 | +0.001191 | 持平 |
+| ITER11_no_iscomplete | 0.336071 | 0.309851 | 0.317717 | -0.001410 | 0.004136 | 0.005000 | 3/5 | -0.001244 | 持平 |
+| ITER11_asof_no_iscomplete | 0.338326 | 0.310074 | 0.318550 | -0.000577 | 0.004108 | 0.005000 | 2/5 | -0.001020 | 持平 |
+| ITER11_asof_shopprice | 0.333344 | 0.304692 | 0.313287 | -0.005840 | 0.005347 | 0.005000 | 1/5 | -0.006403 | 持平 |
+| ITER11_asof_noic_shopprice | 0.332001 | 0.303994 | 0.312396 | -0.006731 | 0.004184 | 0.005000 | 0/5 | -0.007101 | 有害 |
+| ITER11_asof_no_price | 0.330970 | 0.306743 | 0.314011 | -0.005117 | 0.006507 | 0.005820 | 1/5 | -0.004352 | 持平（诊断） |
+
+σΔ 为五个配对差的样本标准差（ddof=1）。常规规则：Δ≥max(2σΔ/√5,0.005)、5/5 正向且 hidden 不退步才为有效。有害按对称负向条件标记，其余持平。6 个矩阵配置没有常规有效项；asof 的采用另按下述合规特别规则。
+
+**合规特别规则与最终默认**
+
+- asof 配对Δ **+0.001629 ≥ −0.005000**，hidden Δ **+0.001191 ≥ −0.005000**，满足 issue 的两项条件；常规仍为持平（4/5 正向）。
+- **采用 price_ref=asof**，理由是通过本轮合规修复条件。最终 public / hidden / combined 为 **0.340520017 / 0.312285525 / 0.320755873**，combined_seed_std=**0.003062102**。
+- 只有 price_ref 发生默认值变化。drop_features 保持空列表，shop_price 不启用，n_bags=5、rank_model=lambdarank、rank_weight=0.5、calibration=vector 等全部不变。
+- 新默认 make_config(backend=lightgbm) 与 ITER11_asof 的完整配置精确一致。ITER11_ref 的 summary 与 ITER09_ref 精确一致；补跑无价格对照的 summary 与 ITER09_no_price 也精确一致。
+
+**匹配配置的边际比较**
+
+| 比较（前者减后者） | 配对Δ | σΔ | 门槛 | 正向 | hidden Δ | 判定 |
+|---|---:|---:|---:|---:|---:|---|
+| asof_no_iscomplete − asof | -0.002206 | 0.002688 | 0.005000 | 1/5 | -0.002211 | 持平 |
+| asof_shopprice − asof | -0.007468 | 0.004285 | 0.005000 | 0/5 | -0.007594 | 有害 |
+| asof_noic_shopprice − asof_no_iscomplete | -0.006154 | 0.002248 | 0.005000 | 0/5 | -0.006081 | 有害 |
+| asof_noic_shopprice − asof_shopprice | -0.000892 | 0.001480 | 0.005000 | 1/5 | -0.000698 | 持平 |
+| asof_no_iscomplete − no_iscomplete | +0.000833 | 0.002935 | 0.005000 | 4/5 | +0.000224 | 持平 |
+
+去掉 is_complete 在 asof 基础上为 **−0.002206**、仅 1/5 正向，未达到额外采用条件。shop_price 在两个匹配基础上均有害。没有其它开关进入默认，也无需补跑组合。
+
+**四个单项指标的配对表**（配置减 ref；与综合分相同的逐种子规则）
+
+**新店 NDCG**
+
+| tag | 配对Δ | σΔ | 门槛 | 正向 | hidden Δ | 判定 |
+|---|---:|---:|---:|---:|---:|---|
+| ref | +0.000000 | 0.000000 | 0.005000 | — | +0.000000 | 基准 |
+| asof | +0.001117 | 0.003849 | 0.005000 | 3/5 | +0.004296 | 持平 |
+| no_iscomplete | +0.002184 | 0.010517 | 0.009407 | 2/5 | +0.006879 | 持平 |
+| asof_no_iscomplete | +0.004411 | 0.005887 | 0.005265 | 3/5 | +0.003306 | 持平 |
+| asof_shopprice | +0.003310 | 0.009112 | 0.008150 | 3/5 | +0.006583 | 持平 |
+| asof_noic_shopprice | +0.000814 | 0.009767 | 0.008736 | 2/5 | +0.002962 | 持平 |
+| asof_no_price | +0.007787 | 0.002485 | 0.005000 | 5/5 | +0.005909 | 有效 |
+
+**新店决策增量**
+
+| tag | 配对Δ | σΔ | 门槛 | 正向 | hidden Δ | 判定 |
+|---|---:|---:|---:|---:|---:|---|
+| ref | +0.000000 | 0.000000 | 0.005000 | — | +0.000000 | 基准 |
+| asof | +0.009022 | 0.006922 | 0.006191 | 5/5 | +0.007239 | 有效 |
+| no_iscomplete | -0.000422 | 0.011345 | 0.010147 | 3/5 | -0.000915 | 持平 |
+| asof_no_iscomplete | +0.006269 | 0.008712 | 0.007792 | 4/5 | +0.006322 | 持平 |
+| asof_shopprice | +0.010060 | 0.011320 | 0.010125 | 4/5 | +0.012495 | 持平 |
+| asof_noic_shopprice | +0.010943 | 0.010672 | 0.009545 | 4/5 | +0.013444 | 持平 |
+| asof_no_price | +0.002574 | 0.007293 | 0.006523 | 4/5 | -0.001802 | 持平 |
+
+**全体分层 NDCG**
+
+| tag | 配对Δ | σΔ | 门槛 | 正向 | hidden Δ | 判定 |
+|---|---:|---:|---:|---:|---:|---|
+| ref | +0.000000 | 0.000000 | 0.005000 | — | +0.000000 | 基准 |
+| asof | +0.000930 | 0.004349 | 0.005000 | 3/5 | +0.001296 | 持平 |
+| no_iscomplete | -0.002892 | 0.004299 | 0.005000 | 1/5 | -0.003115 | 持平 |
+| asof_no_iscomplete | -0.000812 | 0.007448 | 0.006662 | 2/5 | +0.000057 | 持平 |
+| asof_shopprice | -0.013482 | 0.002569 | 0.005000 | 0/5 | -0.016582 | 有害 |
+| asof_noic_shopprice | -0.013467 | 0.005193 | 0.005000 | 0/5 | -0.016751 | 有害 |
+| asof_no_price | -0.010513 | 0.007159 | 0.006403 | 0/5 | -0.007028 | 有害 |
+
+**老店决策增量**
+
+| tag | 配对Δ | σΔ | 门槛 | 正向 | hidden Δ | 判定 |
+|---|---:|---:|---:|---:|---:|---|
+| ref | +0.000000 | 0.000000 | 0.005000 | — | +0.000000 | 基准 |
+| asof | +0.001416 | 0.007532 | 0.006737 | 3/5 | -0.001308 | 持平 |
+| no_iscomplete | -0.000647 | 0.006816 | 0.006096 | 3/5 | -0.001359 | 持平 |
+| asof_no_iscomplete | -0.003503 | 0.007519 | 0.006725 | 2/5 | -0.005839 | 持平 |
+| asof_shopprice | -0.001567 | 0.013458 | 0.012037 | 3/5 | -0.000774 | 持平 |
+| asof_noic_shopprice | -0.003312 | 0.007915 | 0.007079 | 2/5 | -0.001318 | 持平 |
+| asof_no_price | -0.003350 | 0.010882 | 0.009733 | 2/5 | -0.004765 | 持平 |
+
+**Q1 · asof 对群体/目标及价格贡献的影响**
+
+| asof − all | public Δ | hidden Δ | 加权Δ | σΔ | 门槛 | 正向 | 判定 |
+|---|---:|---:|---:|---:|---:|---:|---|
+| 新店排序 | -0.006301 | +0.004296 | +0.001117 | 0.003849 | 0.005000 | 3/5 | 持平 |
+| 新店决策 | +0.013184 | +0.007239 | +0.009022 | 0.006922 | 0.006191 | 5/5 | 有效 |
+| 全体分层排序 | +0.000076 | +0.001296 | +0.000930 | 0.004349 | 0.005000 | 3/5 | 持平 |
+| 老店决策 | +0.007771 | -0.001308 | +0.001416 | 0.007532 | 0.006737 | 3/5 | 持平 |
+
+全体分层 NDCG 包含新老店；纯老店排序用 AUC 补充检查。asof 的新店 / 老店 AUC 变化为 **+0.000942 / −0.001845**，均持平。新店决策从 **0.132770** 升至 **0.141792**，是本轮明确的单项收益；老店决策 **0.169548→0.170964**，持平。
+
+价格组贡献必须与无价格组比较。为此补跑同一 asof 设定下的无价格对照，以下方向为“保留价格 − 无价格”：
+
+| 价格参照 | 新店 NDCG | 新店决策 | 全体分层 NDCG | 老店决策 | 综合分 |
+|---|---:|---:|---:|---:|---:|
+| all（历史复现） | -0.007787（有害） | -0.002574（持平） | +0.010513（有效） | +0.003350（持平） | +0.005117（持平） |
+| asof（合规） | -0.006670（有害） | +0.006448（持平） | +0.011442（有效） | +0.004766（持平） | +0.006745（有效） |
+
+asof 下价格对新店 NDCG 贡献 **−0.006670**，σΔ=**0.004723**、门槛 **0.005000**、5/5 负向、hidden **−0.001613**，F38 的方向仍成立。全体分层贡献 **+0.011442**，门槛 0.006537、5/5 正向；综合贡献 **+0.006745**，门槛 0.005、5/5 正向，均有效。
+
+场景差异仍存在：价格的新店 NDCG 贡献在 all 下为 public/hidden **−0.012169 / −0.005909**，在 asof 下为 **−0.018470 / −0.001613**。加权损失幅度变小，并不表示每个场景都改善。
+
+当前 asof 的新店平均损失为 **0.687527**，旧 ref 为 **0.691279**。误拒 S/A 代价 **0.082330→0.078592**，误放 C/D 代价 **0.268859→0.268843**；观察到的损失下降主要来自误拒减少。新店/老店放行率为 **42.1117% / 68.4560%**，新店误放占可避免损失 **77.3793%**。这些新默认数字已同步到独立文档。
+
+独立文档保留 ITER-09 的非价格贡献，但明确标记它们来自历史 all 口径，尚未在新默认全组复验；不把旧组合的边际贡献直接当成 asof 下的重验结论。
+
+**Q2 · 去掉 is_complete 是否改善非全托管决策？**
+
+下表仅为 B05，public/hidden 按 0.3/0.7、种子 1–5 配对。Δ损失为“去掉 − 保留”，负值有利；改善种子数按损失下降计。这是单折诊断，不替代四场景的默认门槛。
+
+| 价格口径 | 合作模式 | 保留时损失 | 去掉后损失 | Δ损失 | σΔ损失 | 损失下降 | Δ决策改善率 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| all | 全托管 | 1.608557 | 1.613824 | +0.005266 | 0.006680 | 2/5 | -0.005778 |
+| all | 半托管 | 0.537011 | 0.536552 | -0.000460 | 0.007812 | 2/5 | +0.000978 |
+| all | 自运营 | 0.401437 | 0.399326 | -0.002111 | 0.004892 | 3/5 | +0.002880 |
+| asof | 全托管 | 1.607738 | 1.609524 | +0.001786 | 0.005425 | 2/5 | -0.001959 |
+| asof | 半托管 | 0.534483 | 0.535632 | +0.001149 | 0.004232 | 2/5 | -0.002446 |
+| asof | 自运营 | 0.400645 | 0.400088 | -0.000557 | 0.004676 | 2/5 | +0.000760 |
+
+旧 all 口径下，半托管 / 自运营损失平均下降 **0.000460 / 0.002111**，但仅 **2/5 / 3/5** 种子下降；asof 下分别变为 **+0.001149 / −0.000557**，均仅 **2/5** 下降，没有稳定改善。is_complete 的原始分布不稳定（F43）仍成立，但没有转化为本轮稳定的删列收益，故保留。
+
+在 asof 的 B05 上，半托管误拒 / 误放代价为 **0.307739 / 0.012184**，全托管为 **0.111765 / 0.706057**；群体的主要错误方向不同。不能把“新店”与“非全托管”当作同一子集。
+
+**Q3 · H7 的官方复核**
+
+相对匹配的 asof，追加 shop_price 的 Δ=**−0.007468**、σΔ=**0.004285**、门槛 **0.005000**、5/5 负向、hidden **−0.007594**，有害。去掉 is_complete 后，追加 shop_price 仍为 **−0.006154**、σΔ=**0.002248**、5/5 负向、hidden **−0.006081**，有害。
+
+退步集中在全体分层 NDCG：两个匹配基础上的变化为 **−0.014412 / −0.012655**，均 5/5 负向、超过各自门槛；新店 NDCG、决策等单项没有稳定补偿收益。H7 的“该店铺价格定位能提分”在当前流水线中被官方五种子结果证伪。相对旧 ref 的 asof_shopprice 虽常规判持平，加入该组的边际效果仍须用匹配 asof 比较，不能混用基准。
+
+**聚合诊断与复现**
+
+四份 JSON 的 `posthoc_fulfillment_diagnostics` 各包含 30 条 B05 分模式记录；asof 另有 `posthoc_cost_diagnostics`，包含 20 单元的新老店成本分解。每次追加均校验原 summary、results、配置及元数据保持不变。损失、放行率逐单元独立核对一致；不保存逐品真值或预测到提交。
+
+分合作模式的复算代码（在保存预测后运行）：
+
+```bash
+python3 - <<'PY'
+import os,sys,json,statistics
+sys.path.insert(0,os.getcwd())
+import numpy as np
+import evaluate as ev
+from coldstart.data import load_package,read_str_csv
+from experiments.validate import make_split
+pkg=load_package('.');tags=['ref','no_iscomplete','asof','asof_no_iscomplete'];modes=['全托管','半托管','自运营']
+O={'by_tag':{},'comparisons':{}}
+for tag in tags:
+ d=json.load(open('experiments/results/ITER11_'+tag+'.json',encoding='utf-8'))
+ rows=[];source={(q['seed'],q['scenario'],q['val_batch']):q for q in d['results']}
+ for sc in ['public','hidden']:
+  tr,te,truth,aux,lag=make_split(pkg,'B05',sc);yy=np.array([truth[i] for i in te.item_id]);fm=te.fulfillment_mode.values;floor=fm=='全托管'
+  for seed in range(1,6):
+   p=read_str_csv('experiments/preds/ITER11_%s_s%d_%s_B05.csv'%(tag,seed,sc));assert p.item_id.tolist()==te.item_id.tolist()
+   allow=(p.decision=='放行').values;sum_loss=sum_allow=0
+   for mode in modes:
+    mk=fm==mode;y=yy[mk];a=allow[mk];f=floor[mk];n=len(y)
+    cost_sa=sum(ev.COST[(t,'驳回')] for t,z in zip(y,a) if t in ['S','A'] and not z)/n
+    cost_cd=sum(ev.COST[(t,'放行')] for t,z in zip(y,a) if t in ['C','D'] and z)/n
+    fixed_b=float((y=='B').sum()*2/n);loss=cost_sa+cost_cd+fixed_b
+    fl=sum(ev.COST[(t,'放行' if z else '驳回')] for t,z in zip(y,f))/n
+    span=fl-fixed_b;assert span>1e-9
+    rows.append({'seed':seed,'scenario':sc,'val_batch':'B05','fulfillment_mode':mode,'n':n,'avg_loss':loss,'floor_loss':fl,'best_loss':fixed_b,'dec_sub':(fl-loss)/span,'allow_rate':float(a.mean()),'reject_sa_cost':cost_sa,'allow_cd_cost':cost_cd})
+    sum_loss+=loss*n;sum_allow+=int(a.sum())
+   r=source[seed,sc,'B05'];assert abs(sum_loss/len(te)-r['avg_loss'])<1e-12 and abs(sum_allow/len(te)-r['allow_rate'])<1e-12
+ metrics=['avg_loss','dec_sub','allow_rate','reject_sa_cost','allow_cd_cost']
+ summary={mode:{m:{sc:statistics.mean(q[m] for q in rows if q['scenario']==sc and q['fulfillment_mode']==mode) for sc in ['public','hidden']} for m in metrics} for mode in modes}
+ for mode in modes:
+  for m in metrics:summary[mode][m]['weighted']=.3*summary[mode][m]['public']+.7*summary[mode][m]['hidden']
+ O['by_tag'][tag]={'source_commit':d['git_commit'],'folds':['B05'],'aggregation':'0.3 public + 0.7 hidden; five paired seeds; single-fold diagnostic only','summary':summary,'rows':rows}
+for name,base,var in [('drop_iscomplete_all','ref','no_iscomplete'),('drop_iscomplete_asof','asof','asof_no_iscomplete')]:
+ br,vr=O['by_tag'][base]['rows'],O['by_tag'][var]['rows'];O['comparisons'][name]={}
+ for mode in modes:
+  O['comparisons'][name][mode]={}
+  for m in ['avg_loss','dec_sub','allow_rate','reject_sa_cost','allow_cd_cost']:
+   def per_seed(rs,s):
+    return sum(w*next(q[m] for q in rs if q['seed']==s and q['scenario']==sc and q['fulfillment_mode']==mode) for sc,w in [('public',.3),('hidden',.7)])
+   ds=[per_seed(vr,s)-per_seed(br,s) for s in range(1,6)]
+   O['comparisons'][name][mode][m]={'variant_minus_base':statistics.mean(ds),'sd':statistics.stdev(ds),'positive':sum(x>0 for x in ds),'negative':sum(x<0 for x in ds),'public_delta':O['by_tag'][var]['summary'][mode][m]['public']-O['by_tag'][base]['summary'][mode][m]['public'],'hidden_delta':O['by_tag'][var]['summary'][mode][m]['hidden']-O['by_tag'][base]['summary'][mode][m]['hidden']}
+print(json.dumps(O,ensure_ascii=False))
+PY
+```
+
+asof 的新老店成本分解复用 ITER-09 的同一核验代码，只将 ref 文件及预测前缀换为 ITER11_asof；定义和 0.3/0.7 聚合规则不变。其源码已在 ITER-09 条目给出，完整聚合结果保存在 asof JSON。
+
+**资源、确定性与前后自检**
+
+- 改默认前完整 selfcheck 通过：B05=**0.360745953**，验证两次 **83.5 / 80.9 秒**；公开集两次 **96.5 / 96.0 秒**，进程单次 **97 秒**；两套输出分别逐字节一致，格式、语法和导入检查通过。
+- 候选 time_config 两次 **96.1 / 100 秒**、identical=true，均 ≤ **300 秒**；backend=lightgbm，margin=0，嵌套 B02–B05，T=**1.430740**。
+- 改默认后完整 selfcheck 全部通过：B05=**0.371884**（精确 0.3718835400365554），排序部分 **0.458661**、分层 **0.451349**、新店 **0.487909**、决策增量 **0.241717**、平均损失 **1.201111**。验证两次 **78.6 / 78.2 秒**且逐字节一致。
+- 公开集两次 **96.9 / 98.7 秒**且逐字节一致，3000 行格式校验通过，进程单次 **98 秒**；Python 3.9 语法与允许导入检查通过。自检分使用默认 seed=2026，不代替五种子配对判定。
+- 运行脚本已恢复原内容；最终仅提交算法默认值、两份文档和 7 个正式结果 JSON。机器配置、解释器、缓存、临时数据目录、预测、真值与绝对机器路径不提交。
+
+**进入默认**：是，仅 price_ref=asof，按本轮合规特别规则采用。is_complete 和 shop_price 没有满足相应的默认条件。
+
+**被证伪的假设**：H7。结论针对当前店铺价格定位字段组与本轮流水线，不扩展为所有缺失值处理都无效。
+
+**给 ITER-12 的建议**
+
+1. **在合规基线上重新核验非价格信号贡献。** ITER-09 的完整表来自 all 价格口径，当前 asof 已改变新店决策和误拒代价。优先复核快照、文本、目标编码及其 B05 稳定性，再更新评审文档中的历史结论。
+2. **把价格的群体冲突作为有限的排序路径实验。** 保留价格在 asof 上的综合收益 +0.006745、分层收益 +0.011442 已确认，新店头部排序却损失 0.006670。可预先限定新店排序的价格列子集，在训练内选择，再按原外层综合指标验收，保留总体排序能力。
+3. **按合作模式定位主要决策错误。** asof 的 B05 中，全托管误放代价 0.706057/件，半托管主要是误拒代价 0.307739/件；新店全体则以误放为主。先拆解各群体的区分信号与稀疏覆盖，提出一个针对性的特征/概率处理候选，避免直接重复已无收益的全局删列或店铺插补。
 
 ---
 
