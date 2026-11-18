@@ -35,8 +35,8 @@ DEFAULT_CONFIG = {
     # ITER-10：价格分位 / 类目中位价的参照样本。
     #   all  = train+test 全部批次（ITER-09 及以前的行为）。对训练商品会用到更晚批次商品的价格，
     #          与 README §7"无标签特征工程只能取 batch ≤ 当前批次的行"的字面要求不符；
-    #   asof = 对批次 Bk 的商品只用 listing_batch ≤ Bk 的商品做参照（合规写法）。
-    "price_ref": "all",
+    #   asof = 对批次 Bk 的商品只用 listing_batch ≤ Bk 的商品做参照（ITER-11 默认：合规修复）。
+    "price_ref": "asof",
     # ITER-10：构建完特征后按列名精确去掉的特征（名字必须存在，防止拼错后静默无效）
     "drop_features": [],
     "oof_folds": 5,
