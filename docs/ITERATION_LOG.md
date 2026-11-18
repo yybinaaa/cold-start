@@ -1389,7 +1389,7 @@ PY
 
 - **日期**：2026-11-18
 - **执行**：Codex
-- **Issue / 分支 / PR**：#23 / `iter-11/missing-handling-eval` / 待创建
+- **Issue / 分支 / PR**：#23 / `iter-11/missing-handling-eval` / [#24](https://github.com/yybinaaa/cold-start/pull/24)
 - **环境**：Python 3.9.6、numpy 1.26.4、pandas 2.2.3、scipy 1.13.1、scikit-learn 1.5.2、lightgbm 4.5.0、xgboost 2.1.4；全部 backend=lightgbm。
 - **git commit**：`4caa194`（完整输入提交 `4caa19475d17d32ad0b3c3dfa2ca1294f2861d0f`，包含 ITER-10）。
 
