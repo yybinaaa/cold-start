@@ -124,6 +124,28 @@ def _asof_shop_price(shop, cate, price, bnum):
     return pd.DataFrame(out)
 
 
+# ---------------------------------------------------------------- 历史缺失率
+def _previous_missing_rates(items, bnum, score_missing, price_missing):
+    """用流水线可见的、更早批次的无标签商品描述缺失环境。"""
+    stats = items[["shop_id", "cate_group", "fulfillment_mode"]].copy()
+    stats["score"] = score_missing
+    stats["price"] = price_missing
+    groups = {"shop": ["shop_id"], "cate_mode": ["cate_group", "fulfillment_mode"]}
+    rates = pd.DataFrame(
+        np.nan, index=items.index,
+        columns=["miss_prev_%s_%s" % (g, v) for g in groups for v in ("score", "price")],
+    )
+    for batch in sorted(set(bnum[np.isfinite(bnum)])):
+        past, current = bnum < batch, bnum == batch
+        for name, keys in groups.items():
+            means = stats.loc[past].groupby(keys)[["score", "price"]].mean()
+            query = stats.loc[current, keys]
+            idx = query[keys[0]] if len(keys) == 1 else pd.MultiIndex.from_frame(query)
+            cols = ["miss_prev_%s_%s" % (name, v) for v in means.columns]
+            rates.loc[current, cols] = means.reindex(idx).to_numpy()
+    return rates
+
+
 # ---------------------------------------------------------------- 目标编码
 def _te_stats(keys, y, prior_gain, prior_sa, m):
     df = pd.DataFrame({"k": keys, "g": GAIN_VEC[y] / 15.0, "sa": (y <= 1).astype(float)})
@@ -266,8 +288,12 @@ def build_features(train, test, aux, cfg, test_hist_lag=0):
         for c in sp.columns:
             F[c] = sp[c].values
 
+    if groups & {"shop_snapshot", "score_availability", "missing_state", "missing_context"}:
+        score_band = allx["score_band"].map(SCORE_BAND_LO).astype(float)
+        score_missing = score_band.isna()
+
     if "shop_snapshot" in groups:
-        F["score_band"] = allx["score_band"].map(SCORE_BAND_LO).astype(float).values
+        F["score_band"] = score_band.values
         F["onsale_band"] = _band_int(allx["onsale_band"]).values
         F["follow_band"] = _band_int(allx["follow_band"]).values
         for c in ["is_old_shop", "is_fashion_shop", "is_quality_shop", "is_mid_price_shop"]:
@@ -277,6 +303,27 @@ def build_features(train, test, aux, cfg, test_hist_lag=0):
         reg = aux["shop"].set_index("shop_id")["register_batch"]
         reg_n = batch_num(allx["shop_id"].map(reg).fillna("").values).values
         F["shop_age"] = batch_num(allx["listing_batch"].values).values - reg_n
+
+    if "score_availability" in groups:
+        F["score_band_missing"] = score_missing.astype(float)
+
+    if groups & {"missing_state", "missing_context"}:
+        price_missing = to_num(allx["has_price_ref"]).ne(1)
+    if "missing_state" in groups:
+        mode = allx["fulfillment_mode"].map({"全托管": 0, "半托管": 1, "自运营": 2}).fillna(3)
+        incomplete = to_num(allx["is_complete"]).eq(-1)
+        F["missing_mode_state"] = (
+            8 * mode + 4 * score_missing.astype(int) + 2 * price_missing.astype(int) + incomplete.astype(int)
+        )
+        cat_cols.append("missing_mode_state")
+    if "missing_context" in groups:
+        F = pd.concat([F, _previous_missing_rates(allx, bnum, score_missing, price_missing)], axis=1)
+    if "attr_coverage" in groups:
+        rows = to_num(allx["n_attr_rows"])
+        types = to_num(allx["n_attr_types"])
+        tokens = allx["attr_vals"].map(lambda s: len(_tokens(s)) if s else np.nan)
+        F["attr_types_per_row"] = types.where(types >= 0) / rows.where(rows > 0)
+        F["attr_tokens_per_type"] = tokens / types.where(types > 0)
 
     if "shop_hist" in groups:
         lag = np.where(is_tr, cfg["train_hist_lag"], test_hist_lag)

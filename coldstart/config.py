@@ -19,6 +19,10 @@ FEATURE_GROUPS = [
 OPTIONAL_FEATURE_GROUPS = [
     "shop_hist_delta",  # ITER-06：店铺历史动态（命中率 / GMV 相对上次快照的变化、最近一批新上款数）
     "shop_price",       # ITER-10：店铺价格定位（同店、batch ≤ 当前批次的有价商品），价格缺失的商品也能拿到
+    "score_availability",  # ITER-12：评分档位有无，支持和档位数值分别消融
+    "missing_state",       # ITER-12：模式内的评分、参照价和素材状态组合
+    "missing_context",     # ITER-12：严格早于当前批次的店铺/类目组×模式缺失率
+    "attr_coverage",       # ITER-12：有属性记录时的条数、种类数和词数比例
 ]
 
 DEFAULT_CONFIG = {
