@@ -24,6 +24,7 @@ SEEDS = (1, 2, 3, 4, 5)
 MATRIX = {
     "ref": ("ref", "none"),
     "cold_price_presence": ("price_presence", "cold"),
+    "cold_no_price": ("price_none", "cold"),  # 只用于隔离参照价有无的贡献
     "cold_missing_state": ("joint_state", "cold"),
     "cold_past_rates": ("past_rates", "cold"),
     "cold_unrated_past_rates": ("past_rates", "cold_unrated"),
@@ -90,6 +91,7 @@ def main():
             ids = test["item_id"].tolist()
             cold = ~test["shop_id"].isin(train["shop_id"]).to_numpy()
             unrated = test["score_band"].map(SCORE_BAND_LO).isna().to_numpy()
+            no_price_ref = test["has_price_ref"].eq("0").to_numpy()
             selectors = {"none": np.zeros_like(cold), "cold": cold, "cold_unrated": cold & unrated}
             for seed in SEEDS:
                 predictions = {name: load_predictions(name, seed, scenario, batch, ids) for name in sources}
@@ -114,8 +116,11 @@ def main():
                         "selected": int(selected.sum()),
                         "changed": int(pred["score"].ne(base["score"]).sum()),
                         "n_cold_unrated": int((cold & unrated).sum()),
+                        "n_cold_no_price_ref": int((cold & no_price_ref).sum()),
                         "ndcg_cold_unrated": cold_subset_ndcg(truth, pred["score"], cold & unrated),
                         "ndcg_cold_rated": cold_subset_ndcg(truth, pred["score"], cold & ~unrated),
+                        "ndcg_cold_no_price_ref": cold_subset_ndcg(truth, pred["score"], cold & no_price_ref),
+                        "ndcg_cold_with_price_ref": cold_subset_ndcg(truth, pred["score"], cold & ~no_price_ref),
                     })
                     rows[name].append(metrics)
     for name, (source, scope) in MATRIX.items():
