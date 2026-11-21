@@ -26,5 +26,6 @@ trap 'rm -f "$CMDS"' EXIT
 echo "共 $(wc -l < "$CMDS") 个实验（每个 5 种子 × 4 场景折），并行 $J"
 xargs -P "$J" -I{} sh -c '{} || { echo "[FAIL] {}" >&2; exit 1; }' < "$CMDS"
 
+python3 experiments/audit_iter24.py --reproduction-only
 python3 experiments/summarize.py --ref ITER24_ref --glob 'ITER24_*' \
   --metrics ndcg_strat,ndcg_cold,dec_sub_cold,dec_sub_warm,dec_score
