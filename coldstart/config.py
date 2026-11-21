@@ -48,7 +48,8 @@ DEFAULT_CONFIG = {
     # ITER-15：只作用于排序模型（lambdarank）输入的新店价格置空。五分类模型（决策 + 一半排序分）不受影响。
     #   keep = 原行为；mask_new = 排序模型训练 / 预测两侧把新店商品（定义同 cold_price_mode=mask_new）的
     #   4 个价格数值列置空，只保留 has_price_ref。依据：cold_price_mode=mask_new 排序变好、新店决策变差（F63）。
-    "rank_cold_price_mode": "keep",
+    #   ITER-17 起默认 mask_new（官方五种子 +0.002956，5/5，hidden +0.003756，决策逐位不变；F65、F69）。
+    "rank_cold_price_mode": "mask_new",
     "oof_folds": 5,
     "te_smoothing": 20.0,
     # ITER-15：额外的目标编码键——把"有无站内参照价"（has_price_ref）拼进键里，让各类目在
