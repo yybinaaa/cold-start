@@ -57,6 +57,10 @@ DEFAULT_CONFIG = {
     "price_fill_method": "median",
     #   price_fill_scope：all = 所有缺失商品都填；warm = 只填有历史店铺的商品，新店商品保持缺失。
     "price_fill_scope": "all",
+    # ITER-21：老店（上架时店铺有历史）的决策改用另一套五分类模型。字典里是相对当前配置的覆盖项
+    #   （顶层键，如 {"price_fill_cols": [...], "price_fill_method": "shop_mean"}）。用这套配置另训五分类
+    #   模型 + 嵌套校准，只替换老店商品的放行 / 驳回；排序分和新店决策与当前默认逐位相同。空 = 不启用。
+    "warm_decision_overrides": {},
     "oof_folds": 5,
     "te_smoothing": 20.0,
     # ITER-15：额外的目标编码键——把"有无站内参照价"（has_price_ref）拼进键里，让各类目在
@@ -159,6 +163,14 @@ def make_config(overrides=None):
         raise ValueError("price_fill_method=%r 不在 %s 中" % (cfg["price_fill_method"], PRICE_FILL_METHODS))
     if cfg["price_fill_scope"] not in ("all", "warm"):
         raise ValueError("price_fill_scope=%r 不在 all / warm 中" % cfg["price_fill_scope"])
+    wdo = cfg["warm_decision_overrides"]
+    if not isinstance(wdo, dict):
+        raise ValueError("warm_decision_overrides 必须是字典，收到 %r" % (wdo,))
+    bad_w = [k for k in wdo if k not in DEFAULT_CONFIG or k == "warm_decision_overrides"]
+    if bad_w:
+        raise ValueError("warm_decision_overrides 里有未知或不允许的键: %s" % bad_w)
+    if wdo:
+        make_config(copy.deepcopy(wdo))  # 覆盖项本身也要合法（取值范围、列名等）
     bad_te = [k for k in cfg["te_extra_keys"] if k not in TE_EXTRA_KEYS]
     if not isinstance(cfg["te_extra_keys"], list) or bad_te:
         raise ValueError("te_extra_keys 必须是 %s 中的列表，收到 %r" % (TE_EXTRA_KEYS, cfg["te_extra_keys"]))

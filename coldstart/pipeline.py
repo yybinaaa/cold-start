@@ -159,11 +159,44 @@ def run(train, test, aux, cfg, test_hist_lag=0):
         w = float(cfg["rank_weight"])
         mixed = w * R + (1.0 - w) * _pct(scores_from_proba(P_score))
         pred["score"] = np.round(mixed, 6)
-    pred["decision"] = decisions_from_proba(P_dec, margin)
+    dec = decisions_from_proba(P_dec, margin)
+    if cfg.get("warm_decision_overrides"):
+        # ITER-21：老店商品的决策改用另一套配置的五分类模型（自带嵌套校准）；排序分不变，新店决策不变。
+        cfg_w = copy.deepcopy(cfg)
+        cfg_w.update(copy.deepcopy(cfg["warm_decision_overrides"]))
+        cfg_w["warm_decision_overrides"] = {}
+        P_w, margin_w, info_w = _decision_proba(train, test, aux, cfg_w, test_hist_lag)
+        # 测试集只有一个批次，不能排除"最早一批"（否则全部被排除）
+        warm = ~no_hist_rows(test, aux, np.full(len(test), test_hist_lag, dtype=float),
+                             exclude_first_batch=False)
+        dec_w = decisions_from_proba(P_w, margin_w)
+        dec = np.where(warm, dec_w, dec)
+        P_dec = np.where(warm[:, None], P_w, P_dec)
+        info["warm_decision"] = {"n_warm": int(warm.sum()), "overrides": cfg["warm_decision_overrides"],
+                                 "calibration": info_w.get("calibration"), "margin": margin_w}
+    pred["decision"] = dec
     for j, t in enumerate(TIERS):
         pred["p_" + t] = P_dec[:, j]
     pred["gap"] = decision_gap(P_dec)
     return pred, info
+
+
+def _decision_proba(train, test, aux, cfg, test_hist_lag):
+    """只走决策链路：五分类（不训练排序模型）+ 嵌套校准 + margin。返回 (校准后概率, margin, info)。"""
+    P, _, _, _, _ = fit_bagged(train, test, aux, cfg, test_hist_lag=test_hist_lag, with_rank=False)
+    info = {}
+    P_dec, margin = P, float(cfg["decision_margin"])
+    if cfg["calibration"] != "none" or cfg["margin_mode"] == "nested":
+        Pn, yn, used, segn = nested_predictions(train, aux, cfg)
+        if Pn is not None:
+            if cfg["calibration"] != "none":
+                P_dec, Pn, params = calibrate_by_segment(
+                    P, _segments(test["fulfillment_mode"].values), Pn, yn, _segments(segn), cfg)
+                info["calibration"] = params
+            if cfg["margin_mode"] == "nested":
+                cc = cfg["calib"]
+                margin, _ = select_margin(Pn, yn, cc["margin_lo"], cc["margin_hi"], cc["margin_step"])
+    return P_dec, margin, info
 
 
 def write_submission(pred, path):
