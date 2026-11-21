@@ -2087,7 +2087,7 @@ python3 experiments/audit_iter18.py --record-costs
 
 - **日期**：2026-11-21
 - **执行**：Claude（方向由用户提出：新店、老店的决策能否分开处理）
-- **Issue / 分支**：见 PR / `iter-21/warm-decision-split`；官方评估见 ITER-22
+- **Issue / 分支**：PR #36 / `iter-21/warm-decision-split`；官方评估见 ITER-22
 - **环境**：开发机 sklearn、`n_bags=1`、种子 1、2，只看方向。基准 `L18_newdefault` = 当前默认。
 - **编号说明**：F74 起留给 ITER-20（#35），本条目不新增事实编号。
 
