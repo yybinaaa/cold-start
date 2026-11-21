@@ -126,14 +126,16 @@ def _asof_shop_price(shop, cate, price, bnum):
 
 # ITER-19：价格相对位置列的填补对象与方法
 PRICE_FILL_COLS = ("price_pct_cate", "log_price_rel_cate", "price_pct_group")
-PRICE_FILL_METHODS = ("median", "mean", "shop_mean")
+PRICE_FILL_METHODS = ("median", "mean", "shop_mean", "p25", "p75", "cate_median")
 
 
-def _asof_fill(values, shop, bnum, method):
+def _asof_fill(values, shop, bnum, method, cate=None):
     """给缺失值一个按批次截止的填补值：批次 Bk 的商品只用 listing_batch ≤ Bk 的有值商品（无标签，README §7）。
 
-    median / mean：全体有值商品的中位数 / 平均数；
-    shop_mean：同店有值商品的平均数（含本批次）；同店没有有值商品的保持缺失。
+    median / mean / p25 / p75：全体有值商品的中位数 / 平均数 / 25 分位 / 75 分位（ITER-23 加 p25、p75）；
+    cate_median：同类目（cate_code）有值商品的中位数（ITER-23）；
+    shop_mean：同店有值商品的平均数（含本批次）。
+    cate_median / shop_mean 在同类目 / 同店没有有值商品时保持缺失。
     """
     v = np.asarray(values, dtype=float).copy()
     out = v.copy()
@@ -148,6 +150,13 @@ def _asof_fill(values, shop, bnum, method):
             out[idx] = np.median(v[ref])
         elif method == "mean":
             out[idx] = np.mean(v[ref])
+        elif method == "p25":
+            out[idx] = np.percentile(v[ref], 25)
+        elif method == "p75":
+            out[idx] = np.percentile(v[ref], 75)
+        elif method == "cate_median":
+            m = pd.Series(v[ref]).groupby(cate[ref]).median()
+            out[idx] = pd.Series(cate[idx]).map(m).values
         else:
             m = pd.Series(v[ref]).groupby(shop[ref]).mean()
             out[idx] = pd.Series(shop[idx]).map(m).values
@@ -317,7 +326,8 @@ def build_features(train, test, aux, cfg, test_hist_lag=0):
             lag_pf = np.where(is_tr, cfg["train_hist_lag"], test_hist_lag)
             keep_nan = no_hist_rows(allx, aux, lag_pf, exclude_first_batch=True)
         for c in cfg["price_fill_cols"]:
-            filled = _asof_fill(F[c].values, allx["shop_id"].values, bnum, cfg["price_fill_method"])
+            filled = _asof_fill(F[c].values, allx["shop_id"].values, bnum, cfg["price_fill_method"],
+                                cate=allx["cate_code"].values)
             if keep_nan is not None:
                 filled = np.where(keep_nan, F[c].values, filled)
             F[c] = filled
