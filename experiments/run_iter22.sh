@@ -7,7 +7,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 J=${J:-2}
-V="python3 -W ignore experiments/validate.py --seeds 1,2,3,4,5 --set backend=lightgbm"
+V="python3 -u -W ignore experiments/validate.py --seeds 1,2,3,4,5 --set backend=lightgbm --set warm_decision_overrides={}"
 W="--warm-decision-set"
 CMDS=$(mktemp)
 trap 'rm -f "$CMDS"' EXIT
