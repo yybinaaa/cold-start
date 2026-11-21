@@ -51,7 +51,8 @@ DEFAULT_CONFIG = {
     #   ITER-17 起默认 mask_new（官方五种子 +0.002956，5/5，hidden +0.003756，决策逐位不变；F65、F69）。
     "rank_cold_price_mode": "mask_new",
     # ITER-19：价格相对位置列的缺失填补（默认不填，交给树模型原生处理缺失）。
-    #   price_fill_cols：PRICE_FILL_COLS 的子集；price_fill_method：median / mean（全体有值商品，按批次截止）
+    #   price_fill_cols：PRICE_FILL_COLS 的子集；price_fill_method：median / mean / p25 / p75（全体有值商品，按批次截止）、
+    #   cate_median（同类目 cate_code 有值商品的中位数，按批次截止；ITER-23）
     #   或 shop_mean（同店有值商品的均值，按批次截止；同店无有值商品的保持缺失）。
     "price_fill_cols": [],
     "price_fill_method": "median",
