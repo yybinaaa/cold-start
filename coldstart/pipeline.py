@@ -16,7 +16,7 @@ from scipy.stats import rankdata
 from .calibration import apply_calibration, fit_calibration, select_margin
 from .data import TIERS, batch_num
 from .decision import decision_gap, decisions_from_proba, scores_from_proba
-from .features import TIER_TO_Y, build_features
+from .features import PRICE_NUM_COLS, TIER_TO_Y, build_features, no_hist_rows
 from .model import fit_predict_proba, fit_predict_rank
 
 
@@ -35,6 +35,15 @@ def fit_bagged(train, test, aux, cfg, test_hist_lag=0, n_bags=None, with_rank=Tr
             query = train["listing_batch"].values
         else:
             query = (train["listing_batch"] + "|" + train["shop_main_cate"]).values
+    mask_tr = mask_te = None
+    if use_rank and cfg.get("rank_cold_price_mode", "keep") == "mask_new":
+        # ITER-15：新店定义与 features.no_hist_rows 一致；最早一批按训练 + 测试合并后的最早批次排除
+        both = pd.concat([train[["shop_id", "listing_batch"]], test[["shop_id", "listing_batch"]]],
+                         ignore_index=True)
+        lag = np.r_[np.full(len(train), cfg["train_hist_lag"], dtype=float),
+                    np.full(len(test), test_hist_lag, dtype=float)]
+        nh = no_hist_rows(both, aux, lag, exclude_first_batch=True)
+        mask_tr, mask_te = nh[:len(train)], nh[len(train):]
     Ps, Rs, backend, cols, rank_used = [], [], None, None, None
     for i in range(n_bags):
         c = copy.deepcopy(cfg)
@@ -43,7 +52,13 @@ def fit_bagged(train, test, aux, cfg, test_hist_lag=0, n_bags=None, with_rank=Tr
         P, backend, _ = fit_predict_proba(Xtr, ytr, Xte, cat_cols, c)
         Ps.append(P)
         if use_rank:
-            s, rank_used = fit_predict_rank(Xtr, ytr, Xte, cat_cols, c, query)
+            Xtr_r, Xte_r = Xtr, Xte
+            if mask_tr is not None:
+                pc = [col for col in PRICE_NUM_COLS if col in Xtr.columns]
+                Xtr_r, Xte_r = Xtr.copy(), Xte.copy()
+                Xtr_r.loc[mask_tr, pc] = np.nan
+                Xte_r.loc[mask_te, pc] = np.nan
+            s, rank_used = fit_predict_rank(Xtr_r, ytr, Xte_r, cat_cols, c, query)
             Rs.append(_pct(s))
         cols = list(Xtr.columns)
     R = np.mean(Rs, axis=0) if Rs else None
