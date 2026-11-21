@@ -7,9 +7,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 J=${J:-2}
-V="python3 -W ignore experiments/validate.py --seeds 1,2,3,4,5 --set backend=lightgbm"
+V="python3 -u -W ignore experiments/validate.py --seeds 1,2,3,4,5 --set backend=lightgbm"
 ALL3=price_pct_cate,log_price_rel_cate,price_pct_group
 CMDS=$(mktemp)
+trap 'rm -f "$CMDS"' EXIT
 
 {
   echo "$V --tag ITER20_ref"
@@ -21,8 +22,7 @@ CMDS=$(mktemp)
 } > "$CMDS"
 
 echo "共 $(wc -l < "$CMDS") 个实验（每个 5 种子 × 4 场景折），并行 $J"
-xargs -P "$J" -I{} sh -c '{} > /dev/null 2>&1 || echo "[FAIL] {}"' < "$CMDS"
-rm -f "$CMDS"
+xargs -P "$J" -I{} sh -c '{} || { echo "[FAIL] {}" >&2; exit 1; }' < "$CMDS"
 
 python3 experiments/summarize.py --ref ITER20_ref --glob 'ITER20_*' \
   --metrics ndcg_cold,dec_sub_cold,ndcg_strat,dec_sub_warm,dec_score
