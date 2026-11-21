@@ -2382,7 +2382,7 @@ python3 experiments/benchmark_iter22.py --tag ITER22_warmdec_shop_mean_all3
 
 - **日期**：2026-11-21
 - **执行**：Claude（方向由用户提出：ITER-20 是三列一起填，这里按顺序逐列填，方法用分位数、类目中位数、同店均值）
-- **Issue / 分支**：见 PR / `iter-23/single-col-fill`；官方评估见 ITER-24
+- **Issue / 分支**：PR #42 / `iter-23/single-col-fill`；官方评估见 ITER-24
 - **工作方式**（用户要求）：不再做本地多配置冒烟，只做特征层面的正确性检查，实验直接交给 Codex 在官方环境跑。
 - **编号说明**：本条目不新增事实编号，F83 起留给 ITER-24。
 
