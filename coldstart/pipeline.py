@@ -53,8 +53,8 @@ def fit_bagged(train, test, aux, cfg, test_hist_lag=0, n_bags=None, with_rank=Tr
         Ps.append(P)
         if use_rank:
             Xtr_r, Xte_r = Xtr, Xte
-            if mask_tr is not None:
-                pc = [col for col in PRICE_NUM_COLS if col in Xtr.columns]
+            pc = [col for col in PRICE_NUM_COLS if col in Xtr.columns] if mask_tr is not None else []
+            if pc:  # 价格组或价格列被去掉时无需置空（ITER-18 的消融）
                 Xtr_r, Xte_r = Xtr.copy(), Xte.copy()
                 Xtr_r.loc[mask_tr, pc] = np.nan
                 Xte_r.loc[mask_te, pc] = np.nan
