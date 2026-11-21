@@ -178,6 +178,7 @@ def main():
     ap.add_argument("--drop-groups", default="", help="去掉的特征组，逗号分隔")
     ap.add_argument("--add-groups", default="", help="加上的可选特征组，逗号分隔（如 shop_hist_delta）")
     ap.add_argument("--drop-features", default="", help="按列名去掉的特征，逗号分隔（如 is_complete）；等价于 drop_features 配置")
+    ap.add_argument("--price-fill-cols", default="", help="填补的价格相对位置列，逗号分隔（price_pct_cate / log_price_rel_cate / price_pct_group）；等价于 price_fill_cols 配置")
     ap.add_argument("--te-extra-keys", default="", help="额外目标编码键，逗号分隔（smc_fm_hpr / cg_fm_hpr / cate_hpr）；等价于 te_extra_keys 配置")
     ap.add_argument("--src", default=ROOT)
     ap.add_argument("--save-pred", action="store_true")
@@ -198,6 +199,9 @@ def main():
     dropf = [c.strip() for c in a.drop_features.split(",") if c.strip()]
     if dropf:
         overrides["drop_features"] = dropf
+    pfc = [c.strip() for c in a.price_fill_cols.split(",") if c.strip()]
+    if pfc:
+        overrides["price_fill_cols"] = pfc
     tek = [c.strip() for c in a.te_extra_keys.split(",") if c.strip()]
     if tek:
         overrides["te_extra_keys"] = tek

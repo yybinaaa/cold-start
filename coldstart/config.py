@@ -50,6 +50,13 @@ DEFAULT_CONFIG = {
     #   4 个价格数值列置空，只保留 has_price_ref。依据：cold_price_mode=mask_new 排序变好、新店决策变差（F63）。
     #   ITER-17 起默认 mask_new（官方五种子 +0.002956，5/5，hidden +0.003756，决策逐位不变；F65、F69）。
     "rank_cold_price_mode": "mask_new",
+    # ITER-19：价格相对位置列的缺失填补（默认不填，交给树模型原生处理缺失）。
+    #   price_fill_cols：PRICE_FILL_COLS 的子集；price_fill_method：median / mean（全体有值商品，按批次截止）
+    #   或 shop_mean（同店有值商品的均值，按批次截止；同店无有值商品的保持缺失）。
+    "price_fill_cols": [],
+    "price_fill_method": "median",
+    #   price_fill_scope：all = 所有缺失商品都填；warm = 只填有历史店铺的商品，新店商品保持缺失。
+    "price_fill_scope": "all",
     "oof_folds": 5,
     "te_smoothing": 20.0,
     # ITER-15：额外的目标编码键——把"有无站内参照价"（has_price_ref）拼进键里，让各类目在
@@ -144,6 +151,14 @@ def make_config(overrides=None):
         raise ValueError("cold_price_mode=%r 不在 keep / mask / mask_new 中" % cfg["cold_price_mode"])
     if cfg["rank_cold_price_mode"] not in ("keep", "mask_new"):
         raise ValueError("rank_cold_price_mode=%r 不在 keep / mask_new 中" % cfg["rank_cold_price_mode"])
+    from .features import PRICE_FILL_COLS, PRICE_FILL_METHODS
+    bad_pf = [c for c in cfg["price_fill_cols"] if c not in PRICE_FILL_COLS]
+    if not isinstance(cfg["price_fill_cols"], list) or bad_pf:
+        raise ValueError("price_fill_cols 必须是 %s 中的列表，收到 %r" % (PRICE_FILL_COLS, cfg["price_fill_cols"]))
+    if cfg["price_fill_method"] not in PRICE_FILL_METHODS:
+        raise ValueError("price_fill_method=%r 不在 %s 中" % (cfg["price_fill_method"], PRICE_FILL_METHODS))
+    if cfg["price_fill_scope"] not in ("all", "warm"):
+        raise ValueError("price_fill_scope=%r 不在 all / warm 中" % cfg["price_fill_scope"])
     bad_te = [k for k in cfg["te_extra_keys"] if k not in TE_EXTRA_KEYS]
     if not isinstance(cfg["te_extra_keys"], list) or bad_te:
         raise ValueError("te_extra_keys 必须是 %s 中的列表，收到 %r" % (TE_EXTRA_KEYS, cfg["te_extra_keys"]))

@@ -124,6 +124,36 @@ def _asof_shop_price(shop, cate, price, bnum):
     return pd.DataFrame(out)
 
 
+# ITER-19：价格相对位置列的填补对象与方法
+PRICE_FILL_COLS = ("price_pct_cate", "log_price_rel_cate", "price_pct_group")
+PRICE_FILL_METHODS = ("median", "mean", "shop_mean")
+
+
+def _asof_fill(values, shop, bnum, method):
+    """给缺失值一个按批次截止的填补值：批次 Bk 的商品只用 listing_batch ≤ Bk 的有值商品（无标签，README §7）。
+
+    median / mean：全体有值商品的中位数 / 平均数；
+    shop_mean：同店有值商品的平均数（含本批次）；同店没有有值商品的保持缺失。
+    """
+    v = np.asarray(values, dtype=float).copy()
+    out = v.copy()
+    for k in sorted(set(bnum[~np.isnan(bnum)].tolist())):
+        idx = np.where((bnum == k) & np.isnan(v))[0]
+        if len(idx) == 0:
+            continue
+        ref = (bnum <= k) & ~np.isnan(v)
+        if not ref.any():
+            continue
+        if method == "median":
+            out[idx] = np.median(v[ref])
+        elif method == "mean":
+            out[idx] = np.mean(v[ref])
+        else:
+            m = pd.Series(v[ref]).groupby(shop[ref]).mean()
+            out[idx] = pd.Series(shop[idx]).map(m).values
+    return out
+
+
 # ---------------------------------------------------------------- 目标编码
 def _te_stats(keys, y, prior_gain, prior_sa, m):
     df = pd.DataFrame({"k": keys, "g": GAIN_VEC[y] / 15.0, "sa": (y <= 1).astype(float)})
@@ -277,6 +307,20 @@ def build_features(train, test, aux, cfg, test_hist_lag=0):
             med = tmp.groupby("cate")["p"].transform("median").values
             F["log_price_rel_cate"] = np.log1p(price) - np.log1p(med)
             F["price_pct_group"] = tmp.groupby("cg")["p"].rank(pct=True).values
+
+    if "price" in groups and cfg.get("price_fill_cols"):
+        # ITER-19：只填补价格相对位置列（has_price_ref 保留，模型仍知道哪些是填补的）。
+        # 在新店置空之前做：cold_price_mode / rank_cold_price_mode 仍会把新店的这些列重新置空。
+        # price_fill_scope=warm：只填有历史店铺的商品，新店商品保持缺失（新店定义同 no_hist_rows）。
+        keep_nan = None
+        if cfg.get("price_fill_scope", "all") == "warm":
+            lag_pf = np.where(is_tr, cfg["train_hist_lag"], test_hist_lag)
+            keep_nan = no_hist_rows(allx, aux, lag_pf, exclude_first_batch=True)
+        for c in cfg["price_fill_cols"]:
+            filled = _asof_fill(F[c].values, allx["shop_id"].values, bnum, cfg["price_fill_method"])
+            if keep_nan is not None:
+                filled = np.where(keep_nan, F[c].values, filled)
+            F[c] = filled
 
     if "price" in groups and cfg.get("cold_price_mode", "keep") in ("mask", "mask_new"):
         # ITER-15：新店 = 上架时店铺历史为空（与 shop_hist 组同一个 join、同一套滞后，训练 / 预测两侧一致）。
