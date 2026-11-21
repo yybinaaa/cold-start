@@ -170,7 +170,8 @@ def make_config(overrides=None):
     if bad_w:
         raise ValueError("warm_decision_overrides 里有未知或不允许的键: %s" % bad_w)
     if wdo:
-        make_config(copy.deepcopy(wdo))  # 覆盖项本身也要合法（取值范围、列名等）
+        # 覆盖项本身也要合法（取值范围、列名等）；内层显式置空，避免默认值非空时无限递归（ITER-22 F82）
+        make_config(dict(copy.deepcopy(wdo), warm_decision_overrides={}))
     bad_te = [k for k in cfg["te_extra_keys"] if k not in TE_EXTRA_KEYS]
     if not isinstance(cfg["te_extra_keys"], list) or bad_te:
         raise ValueError("te_extra_keys 必须是 %s 中的列表，收到 %r" % (TE_EXTRA_KEYS, cfg["te_extra_keys"]))
