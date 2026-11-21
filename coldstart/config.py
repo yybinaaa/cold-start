@@ -39,8 +39,21 @@ DEFAULT_CONFIG = {
     "price_ref": "asof",
     # ITER-10：构建完特征后按列名精确去掉的特征（名字必须存在，防止拼错后静默无效）
     "drop_features": [],
+    # ITER-15：新店（上架时店铺历史为空）的价格数值列处理（作用于全部模型）。
+    #   keep = 原行为；
+    #   mask = 训练与预测两侧统一把这些商品的 4 个价格数值列置空，只保留 has_price_ref。
+    #          依据：价格数值对新店排序有害（F49、ITER-13），而"有无参照价"对新店仍有用；
+    #   mask_new = 同 mask，但最早一批（B01）不置空——B01 所有店铺都"没有历史"，是时间起点的假象。
+    "cold_price_mode": "keep",
+    # ITER-15：只作用于排序模型（lambdarank）输入的新店价格置空。五分类模型（决策 + 一半排序分）不受影响。
+    #   keep = 原行为；mask_new = 排序模型训练 / 预测两侧把新店商品（定义同 cold_price_mode=mask_new）的
+    #   4 个价格数值列置空，只保留 has_price_ref。依据：cold_price_mode=mask_new 排序变好、新店决策变差（F63）。
+    "rank_cold_price_mode": "keep",
     "oof_folds": 5,
     "te_smoothing": 20.0,
+    # ITER-15：额外的目标编码键——把"有无站内参照价"（has_price_ref）拼进键里，让各类目在
+    # 有 / 无参照价两种状态下各有一个档位先验。可选：smc_fm_hpr / cg_fm_hpr / cate_hpr（见 TE_EXTRA_KEYS）
+    "te_extra_keys": [],
     # analyzer（ITER-04）：token = 按"；"切出的整段属性词（原行为）| char = 字符 2–3 gram | token_char = 两者拼接
     "text": {"min_df": 3, "C": 0.5, "max_iter": 2000, "analyzer": "token", "char_min_df": 5,
              "char_max_features": 60000},
@@ -94,6 +107,9 @@ DEFAULT_CONFIG = {
     },
 }
 
+# ITER-15：可选的额外目标编码键（has_price_ref 交叉）
+TE_EXTRA_KEYS = ("smc_fm_hpr", "cg_fm_hpr", "cate_hpr")
+
 CHOICES = {
     "backend": ("auto", "lightgbm", "sklearn"),
     "oof_scheme": ("random", "group_shop_batch", "group_shop"),
@@ -123,6 +139,13 @@ def make_config(overrides=None):
         raise ValueError("price_ref=%r 不在 all / asof 中" % cfg["price_ref"])
     if not isinstance(cfg["drop_features"], list):
         raise ValueError("drop_features 必须是列名列表")
+    if cfg["cold_price_mode"] not in ("keep", "mask", "mask_new"):
+        raise ValueError("cold_price_mode=%r 不在 keep / mask / mask_new 中" % cfg["cold_price_mode"])
+    if cfg["rank_cold_price_mode"] not in ("keep", "mask_new"):
+        raise ValueError("rank_cold_price_mode=%r 不在 keep / mask_new 中" % cfg["rank_cold_price_mode"])
+    bad_te = [k for k in cfg["te_extra_keys"] if k not in TE_EXTRA_KEYS]
+    if not isinstance(cfg["te_extra_keys"], list) or bad_te:
+        raise ValueError("te_extra_keys 必须是 %s 中的列表，收到 %r" % (TE_EXTRA_KEYS, cfg["te_extra_keys"]))
     for key, allowed in CHOICES.items():
         if cfg[key] not in allowed:
             raise ValueError("%s=%r 不在可选值 %s 中" % (key, cfg[key], allowed))

@@ -216,6 +216,23 @@ def text_probs(train_text, y, test_text, folds, cfg):
 
 
 # ---------------------------------------------------------------- 主入口
+# 价格组里的 4 个价格数值列（has_price_ref 不在内）——ITER-15 的 cold_price_mode / rank_cold_price_mode 置空的对象
+PRICE_NUM_COLS = ("log_price", "price_pct_cate", "log_price_rel_cate", "price_pct_group")
+
+
+def no_hist_rows(items, aux, lag, exclude_first_batch=True):
+    """上架时店铺历史为空（cum_sku <= 0 或无快照行）的商品 = 新店商品。
+
+    与 shop_hist 特征组同一个 join（data.join_shop_hist，只取 batch <= 上架批次的快照）、同一套滞后。
+    exclude_first_batch：最早一批（B01）所有店铺都"没有历史"，那是时间起点的假象而非新店，不算。
+    """
+    nh = join_shop_hist(items, aux["shop_hist"], lag)["cum_sku"].values <= 0
+    if exclude_first_batch:
+        b = batch_num(items["listing_batch"].values).values
+        nh = nh & (b > np.nanmin(b))
+    return nh
+
+
 def build_features(train, test, aux, cfg, test_hist_lag=0):
     """返回 Xtr, ytr, Xte, cat_cols（DataFrame 列顺序固定）。
 
@@ -260,6 +277,13 @@ def build_features(train, test, aux, cfg, test_hist_lag=0):
             med = tmp.groupby("cate")["p"].transform("median").values
             F["log_price_rel_cate"] = np.log1p(price) - np.log1p(med)
             F["price_pct_group"] = tmp.groupby("cg")["p"].rank(pct=True).values
+
+    if "price" in groups and cfg.get("cold_price_mode", "keep") in ("mask", "mask_new"):
+        # ITER-15：新店 = 上架时店铺历史为空（与 shop_hist 组同一个 join、同一套滞后，训练 / 预测两侧一致）。
+        lag_cp = np.where(is_tr, cfg["train_hist_lag"], test_hist_lag)
+        no_hist = no_hist_rows(allx, aux, lag_cp, exclude_first_batch=cfg["cold_price_mode"] == "mask_new")
+        for c in PRICE_NUM_COLS:
+            F.loc[no_hist, c] = np.nan
 
     if "shop_price" in groups:
         sp = _asof_shop_price(allx["shop_id"].values, allx["cate_code"].values, price, bnum)
@@ -341,6 +365,15 @@ def build_features(train, test, aux, cfg, test_hist_lag=0):
             "fm_region": allx["fulfillment_mode"] + "|" + allx["supplier_region"],
             "smc_fm": allx["shop_main_cate"] + "|" + allx["fulfillment_mode"],
         }
+        # ITER-15：把"有无站内参照价"拼进键里（价格缺失是结构性的，不同类目里含义不同，F61）
+        hpr = allx["has_price_ref"]
+        extra = {
+            "smc_fm_hpr": allx["shop_main_cate"] + "|" + allx["fulfillment_mode"] + "|" + hpr,
+            "cg_fm_hpr": allx["cate_group"] + "|" + allx["fulfillment_mode"] + "|" + hpr,
+            "cate_hpr": allx["cate_code"] + "|" + hpr,
+        }
+        for name in cfg.get("te_extra_keys") or []:
+            keysets[name] = extra[name]
         for name, keys in keysets.items():
             k = keys.values
             tr, te = target_encode(k[is_tr], y, k[~is_tr], folds, cfg["te_smoothing"])
