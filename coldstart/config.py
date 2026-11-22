@@ -61,7 +61,12 @@ DEFAULT_CONFIG = {
     # ITER-21：老店（上架时店铺有历史）的决策改用另一套五分类模型。字典里是相对当前配置的覆盖项
     #   （顶层键，如 {"price_fill_cols": [...], "price_fill_method": "shop_mean"}）。用这套配置另训五分类
     #   模型 + 嵌套校准，只替换老店商品的放行 / 驳回；排序分和新店决策与当前默认逐位相同。空 = 不启用。
-    "warm_decision_overrides": {},
+    "warm_decision_overrides": {
+        "price_fill_cols": ["price_pct_cate", "log_price_rel_cate", "price_pct_group"],
+        "price_fill_method": "shop_mean",
+        "feature_groups": ["item", "price", "shop_snapshot", "shop_hist", "category_trend", "batch_context", "target_enc"],
+        "n_bags": 3,
+    },
     "oof_folds": 5,
     "te_smoothing": 20.0,
     # ITER-15：额外的目标编码键——把"有无站内参照价"（has_price_ref）拼进键里，让各类目在

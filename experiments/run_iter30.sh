@@ -9,7 +9,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 J=${J:-2}
-V="python3 -u -W ignore experiments/validate.py --seeds 1,2,3,4,5 --set backend=lightgbm"
+V="python3 -u -W ignore experiments/validate.py --seeds 1,2,3,4,5 --set backend=lightgbm --set warm_decision_overrides={}"
 W="--warm-decision-set"
 ALL3=price_pct_cate,log_price_rel_cate,price_pct_group
 NOTEXT=item,price,shop_snapshot,shop_hist,category_trend,batch_context,target_enc
@@ -28,5 +28,6 @@ trap 'rm -f "$CMDS"' EXIT
 echo "共 $(wc -l < "$CMDS") 个实验（每个 5 种子 × 4 场景折），并行 $J"
 xargs -P "$J" -I{} sh -c '{} || { echo "[FAIL] {}" >&2; exit 1; }' < "$CMDS"
 
+python3 experiments/audit_iter30.py --verify-only
 python3 experiments/summarize.py --ref ITER30_ref --glob 'ITER30_*' \
   --metrics dec_score,dec_sub_warm,dec_sub_cold,ndcg_part
