@@ -243,6 +243,9 @@ def main():
                     run_info = {"margin": info["margin"], "calibration": info["calibration"],
                                 "nested_batches": info["nested_batches"],
                                 "margin_stats": info.get("margin_stats")}
+                    for k in ("n_cold", "cold_margin", "cold_margin_stats"):  # ITER-25 开关打开时才有
+                        if k in info:
+                            run_info[k] = info[k]
                 secs = time.time() - t0
                 m = official_metrics(pred, truth, test, train)
                 m.update({"seed": seed, "scenario": sc, "val_batch": vb, "n_train": len(train),
