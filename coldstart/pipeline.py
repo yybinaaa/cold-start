@@ -204,23 +204,42 @@ def run(train, test, aux, cfg, test_hist_lag=0):
         dec = np.where(cold_te, decisions_from_proba(P_dec, m_cold), dec)
     if cfg.get("warm_decision_overrides"):
         # ITER-21：老店商品的决策改用另一套配置的五分类模型（自带嵌套校准）；排序分不变，新店决策不变。
-        cfg_w = copy.deepcopy(cfg)
-        cfg_w.update(copy.deepcopy(cfg["warm_decision_overrides"]))
-        cfg_w["warm_decision_overrides"] = {}
-        P_w, margin_w, info_w = _decision_proba(train, test, aux, cfg_w, test_hist_lag)
-        # 测试集只有一个批次，不能排除"最早一批"（否则全部被排除）
-        warm = ~no_hist_rows(test, aux, np.full(len(test), test_hist_lag, dtype=float),
-                             exclude_first_batch=False)
-        dec_w = decisions_from_proba(P_w, margin_w)
-        dec = np.where(warm, dec_w, dec)
-        P_dec = np.where(warm[:, None], P_w, P_dec)
-        info["warm_decision"] = {"n_warm": int(warm.sum()), "overrides": cfg["warm_decision_overrides"],
-                                 "calibration": info_w.get("calibration"), "margin": margin_w}
+        # ITER-32：只对批次间隔 >= warm_decision_min_gap 的商品启用；没有这样的商品时不训练老店模型。
+        gap_rows = batch_gap(train, test)
+        min_gap = int(cfg.get("warm_decision_min_gap", 0))
+        on = gap_rows >= min_gap
+        info["warm_decision"] = {"min_gap": min_gap, "max_gap": int(np.nanmax(gap_rows)),
+                                 "applied": bool(on.any()), "overrides": cfg["warm_decision_overrides"],
+                                 "n_warm": None, "n_applied": 0, "calibration": None, "margin": None}
+        if on.any():
+            cfg_w = copy.deepcopy(cfg)
+            cfg_w.update(copy.deepcopy(cfg["warm_decision_overrides"]))
+            cfg_w["warm_decision_overrides"] = {}
+            P_w, margin_w, info_w = _decision_proba(train, test, aux, cfg_w, test_hist_lag)
+            # 测试集只有一个批次，不能排除"最早一批"（否则全部被排除）
+            warm = ~no_hist_rows(test, aux, np.full(len(test), test_hist_lag, dtype=float),
+                                 exclude_first_batch=False)
+            sel = warm & on
+            dec_w = decisions_from_proba(P_w, margin_w)
+            dec = np.where(sel, dec_w, dec)
+            P_dec = np.where(sel[:, None], P_w, P_dec)
+            info["warm_decision"].update({"n_warm": int(warm.sum()), "n_applied": int(sel.sum()),
+                                          "calibration": info_w.get("calibration"), "margin": margin_w})
     pred["decision"] = dec
     for j, t in enumerate(TIERS):
         pred["p_" + t] = P_dec[:, j]
     pred["gap"] = decision_gap(P_dec)
     return pred, info
+
+
+def batch_gap(train, test):
+    """每件测试商品的上架批次 − 训练集最晚批次（ITER-32）。
+
+    终评公开集 B06 为 1、隐藏集 B07 为 2；验证的 public / hidden 场景同样是 1 / 2（训练集截止到 v−1 / v−2）。
+    只用两张表的 listing_batch，不涉及标签。
+    """
+    last = np.nanmax(batch_num(train["listing_batch"].values).values)
+    return batch_num(test["listing_batch"].values).values.astype(float) - float(last)
 
 
 def _decision_proba(train, test, aux, cfg, test_hist_lag):

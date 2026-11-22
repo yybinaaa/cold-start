@@ -31,6 +31,30 @@ python3 validate_submission.py --pred "$TMP/pub1.csv" --items test_public.csv
 echo "[INFO] 公开集单次运行 $((end - start)) 秒（上限 600 秒）"
 [ $((end - start)) -lt 600 ]
 
+echo "== 隔两批链路（ITER-32：终评隐藏集 B07 走的老店决策分支）：运行两次并比对 + 格式校验"
+# 验证目录去掉训练集最晚一批（B04），测试批 B05 与训练集隔两批。只检查链路能跑通、确定、格式合规，不计分。
+python3 - "$TMP/val" "$TMP/gap2" <<'EOF'
+import csv, os, shutil, sys
+src, dst = sys.argv[1], sys.argv[2]
+shutil.copytree(src, dst)
+path = os.path.join(dst, "train.csv")
+with open(path, encoding="utf-8-sig", newline="") as f:
+    rows = list(csv.reader(f))
+j = rows[0].index("listing_batch")
+last = max(r[j] for r in rows[1:])
+keep = [rows[0]] + [r for r in rows[1:] if r[j] != last]
+with open(path, "w", encoding="utf-8", newline="") as f:
+    csv.writer(f, lineterminator="\n").writerows(keep)
+print("[INFO] 隔两批目录：去掉训练批 %s，剩 %d 行" % (last, len(keep) - 1))
+EOF
+python3 -W ignore predict.py --data-dir "$TMP/gap2" --out "$TMP/gap2_1.csv" | tee "$TMP/gap2_1.log"
+python3 -W ignore predict.py --data-dir "$TMP/gap2" --out "$TMP/gap2_2.csv" > /dev/null
+cmp "$TMP/gap2_1.csv" "$TMP/gap2_2.csv" && echo "[OK] 隔两批输出逐字节一致"
+python3 validate_submission.py --pred "$TMP/gap2_1.csv" --items "$TMP/gap2/test.csv"
+if grep -q "老店决策模型：跳过" "$TMP/gap2_1.log"; then
+    echo "[FAIL] 隔两批时老店决策模型被跳过（warm_decision_min_gap 大于 2？）"; exit 1
+fi
+
 echo "== Python 3.9 语法 / 禁用导入"
 python3 - <<'EOF'
 import ast, glob
