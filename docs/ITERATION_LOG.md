@@ -1715,6 +1715,8 @@ asof 的新老店成本分解复用 ITER-09 的同一核验代码，只将 ref �
 ### ITER-12 · 拆分评分档位与参照价的有无、数值和缺失上下文
 
 > ITER-12 至 ITER-14 随本次结果发布的是汇总指标与分析。下文的训练、重排及诊断命令对应本地实验分支。GitHub 上的汇总文件可直接用本仓库已有的 `experiments/summarize.py` 查看。
+>
+> 四个原始脚本已在 [PR #58](https://github.com/yybinaaa/cold-start/pull/58) 补交到 `experiments/`。在 main 上不能完整复跑：`run_iter12.py` 里 score_presence、score_flag、joint_state、past_rates、attr_coverage 五个配置用到的可选特征组（`score_availability`、`missing_state`、`missing_context`、`attr_coverage`）只在实验代码 `4c224da` 里，main 上没有，而 `4c224da`、`6417057`、`92ac550`、`bd7edc0` 都没推到 GitHub。ITER-13/14 的重排还要读 ITER-12 的本地预测（`experiments/preds/` 按规定不入库）。
 
 - **日期**：2026-11-19
 - **执行**：Codex，本聊天直接发起的本地实验
