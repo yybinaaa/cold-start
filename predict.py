@@ -41,6 +41,13 @@ def main():
     print("已写入 %s（%d 行，backend=%s，%d 个特征，n_bags=%d，calibration=%s，margin=%+.2f，%.1fs）"
           % (a.out, len(pred), info["backend"], info["n_features"], cfg["n_bags"], cfg["calibration"],
              info["margin"], time.time() - t0))
+    wd = info.get("warm_decision")
+    if wd is None:
+        print("老店决策模型：未配置")
+    elif wd["applied"]:
+        print("老店决策模型：启用（批次间隔 %d ≥ %d，覆盖 %d 件老店商品）" % (wd["max_gap"], wd["min_gap"], wd["n_applied"]))
+    else:
+        print("老店决策模型：跳过（批次间隔 %d < %d）" % (wd["max_gap"], wd["min_gap"]))
 
 
 if __name__ == "__main__":

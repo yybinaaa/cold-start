@@ -67,6 +67,10 @@ DEFAULT_CONFIG = {
         "feature_groups": ["item", "price", "shop_snapshot", "shop_hist", "category_trend", "batch_context", "target_enc"],
         "n_bags": 3,
     },
+    # ITER-32：老店决策模型只对"测试商品上架批次 − 训练集最晚批次 ≥ 该值"的商品启用。
+    #   0 = 一律启用（ITER-30 行为）；2 = 只在隔两批时启用（终评隐藏集 B07 / 验证 hidden 场景），
+    #   隔一批（公开集 B06 / 验证 public 场景）时不训练老店模型、沿用主模型决策。
+    "warm_decision_min_gap": 0,
     "oof_folds": 5,
     "te_smoothing": 20.0,
     # ITER-15：额外的目标编码键——把"有无站内参照价"（has_price_ref）拼进键里，让各类目在
@@ -186,9 +190,12 @@ def make_config(overrides=None):
     wdo = cfg["warm_decision_overrides"]
     if not isinstance(wdo, dict):
         raise ValueError("warm_decision_overrides 必须是字典，收到 %r" % (wdo,))
-    bad_w = [k for k in wdo if k not in DEFAULT_CONFIG or k == "warm_decision_overrides"]
+    bad_w = [k for k in wdo if k not in DEFAULT_CONFIG or k in ("warm_decision_overrides", "warm_decision_min_gap")]
     if bad_w:
         raise ValueError("warm_decision_overrides 里有未知或不允许的键: %s" % bad_w)
+    mg = cfg["warm_decision_min_gap"]
+    if isinstance(mg, bool) or not isinstance(mg, int) or mg < 0:
+        raise ValueError("warm_decision_min_gap 必须是 >= 0 的整数，收到 %r" % (mg,))
     if wdo:
         # 覆盖项本身也要合法（取值范围、列名等）；内层显式置空，避免默认值非空时无限递归（ITER-22 F82）
         make_config(dict(copy.deepcopy(wdo), warm_decision_overrides={}))

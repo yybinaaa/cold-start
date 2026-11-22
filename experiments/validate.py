@@ -247,8 +247,9 @@ def main():
                         if k in info:
                             run_info[k] = info[k]
                     if "warm_decision" in info:  # ITER-31：老店决策模型的校准与阈值（只记录，不影响结果）
-                        run_info["warm_decision"] = {k: info["warm_decision"][k]
-                                                     for k in ("n_warm", "calibration", "margin")}
+                        run_info["warm_decision"] = {k: info["warm_decision"].get(k)
+                                                     for k in ("n_warm", "calibration", "margin",
+                                                               "applied", "n_applied", "min_gap", "max_gap")}
                 secs = time.time() - t0
                 m = official_metrics(pred, truth, test, train)
                 m.update({"seed": seed, "scenario": sc, "val_batch": vb, "n_train": len(train),
