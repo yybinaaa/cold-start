@@ -6,7 +6,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 J=${J:-2}
-V="python3 -u -W ignore experiments/validate.py --seeds 1,2,3,4,5 --set backend=lightgbm"
+V="python3 -u -W ignore experiments/validate.py --seeds 1,2,3,4,5 --set backend=lightgbm --set cold_decision_margin=null --save-pred"
 CMDS=$(mktemp)
 trap 'rm -f "$CMDS"' EXIT
 
@@ -22,5 +22,6 @@ trap 'rm -f "$CMDS"' EXIT
 echo "共 $(wc -l < "$CMDS") 个实验（每个 5 种子 × 4 场景折），并行 $J"
 xargs -P "$J" -I{} sh -c '{} || { echo "[FAIL] {}" >&2; exit 1; }' < "$CMDS"
 
+python3 experiments/audit_iter27.py --verify-only
 python3 experiments/summarize.py --ref ITER27_ref --glob 'ITER27_*' \
   --metrics dec_sub_cold,dec_sub_warm,dec_score,ndcg_part
