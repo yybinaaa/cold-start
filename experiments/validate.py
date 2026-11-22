@@ -246,6 +246,9 @@ def main():
                     for k in ("n_cold", "cold_margin", "cold_margin_stats"):  # ITER-25 开关打开时才有
                         if k in info:
                             run_info[k] = info[k]
+                    if "warm_decision" in info:  # ITER-31：老店决策模型的校准与阈值（只记录，不影响结果）
+                        run_info["warm_decision"] = {k: info["warm_decision"][k]
+                                                     for k in ("n_warm", "calibration", "margin")}
                 secs = time.time() - t0
                 m = official_metrics(pred, truth, test, train)
                 m.update({"seed": seed, "scenario": sc, "val_batch": vb, "n_train": len(train),
