@@ -69,7 +69,13 @@ DEFAULT_CONFIG = {
     "te_extra_keys": [],
     # analyzer（ITER-04）：token = 按"；"切出的整段属性词（原行为）| char = 字符 2–3 gram | token_char = 两者拼接
     "text": {"min_df": 3, "C": 0.5, "max_iter": 2000, "analyzer": "token", "char_min_df": 5,
-             "char_max_features": 60000},
+             "char_max_features": 60000,
+             # ITER-28：属性文本的更细表示（全部默认关闭 = 原行为：只有 5 个档位概率 + 期望增益）
+             #   svd_dims：TF-IDF 降到 k 维直接作数值特征（txt_svd_*）；0 = 不加
+             #   top_values：最高频的 k 个属性值各做一列 0/1（txt_v###）；0 = 不加
+             #   by_group：按类目组分开训练文本模型（训练文本行 ≥ group_min_rows 的组），其余组用全局模型
+             #   residual：文本概率减去类目先验（te_cate），只留"类目之外"的部分（txt_res_g / txt_res_sa）
+             "svd_dims": 0, "top_values": 0, "by_group": False, "group_min_rows": 600, "residual": False},
     "gbdt": {
         "n_estimators": 400,
         "learning_rate": 0.03,
@@ -189,6 +195,14 @@ def make_config(overrides=None):
             raise ValueError("%s=%r 不在可选值 %s 中" % (key, cfg[key], allowed))
     if int(cfg["n_bags"]) < 1 or int(cfg["calib"]["n_bags"]) < 1:
         raise ValueError("n_bags 必须 >= 1")
+    tx = cfg["text"]
+    for key, hi in (("svd_dims", 64), ("top_values", 300)):
+        v = tx[key]
+        if isinstance(v, bool) or not isinstance(v, int) or not 0 <= v <= hi:
+            raise ValueError("text.%s 必须是 0–%d 的整数，收到 %r" % (key, hi, v))
+    for key in ("by_group", "residual"):
+        if not isinstance(tx[key], bool):
+            raise ValueError("text.%s 必须是 true / false，收到 %r" % (key, tx[key]))
     if cfg["text"]["analyzer"] not in ("token", "char", "token_char"):
         raise ValueError("text.analyzer=%r 不在 token / char / token_char 中" % cfg["text"]["analyzer"])
     if not 0.0 <= float(cfg["rank_weight"]) <= 1.0:

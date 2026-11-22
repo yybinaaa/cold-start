@@ -9,6 +9,7 @@
 import numpy as np
 import pandas as pd
 import scipy.sparse as sp
+from sklearn.decomposition import TruncatedSVD
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import StratifiedKFold
@@ -195,9 +196,35 @@ def target_encode(train_keys, y, test_keys, folds, m):
 
 
 # ---------------------------------------------------------------- 文本
-def text_probs(train_text, y, test_text, folds, cfg):
-    """attr_vals → 5 档概率（OOF）。空文本 → NaN（让树走缺失分支）。"""
+def text_probs(train_text, y, test_text, folds, cfg, train_group=None, test_group=None):
+    """attr_vals → 5 档概率（OOF）。空文本 → NaN（让树走缺失分支）。
+
+    ITER-28 text.by_group：传入 train_group / test_group（类目组）时，训练文本行 ≥ group_min_rows 的组
+    用只在本组数据上训练的模型（同一套 OOF 折，取与本组的交集）覆盖全局模型的结果。
+    """
     tcfg = cfg["text"]
+    if train_group is not None:
+        tr, te = text_probs(train_text, y, test_text, folds, cfg)
+        tg, sg = np.asarray(train_group), np.asarray(test_group)
+        has_tr = np.array([bool(t) for t in train_text])
+        for g in sorted(set(tg[has_tr].tolist())):
+            in_tr = np.where(tg == g)[0]
+            if has_tr[in_tr].sum() < int(tcfg["group_min_rows"]):
+                continue
+            in_te = np.where(sg == g)[0]
+            loc = np.full(len(tg), -1)
+            loc[in_tr] = np.arange(len(in_tr))
+            sub_folds = [(loc[f][loc[f] >= 0], loc[o][loc[o] >= 0]) for f, o in folds]
+            if any(len(f) == 0 for f, _ in sub_folds):
+                continue
+            gtr, gte = text_probs([train_text[i] for i in in_tr], y[in_tr],
+                                  [test_text[i] for i in in_te], sub_folds, cfg)
+            ok = ~np.isnan(gtr[:, 0])
+            tr[in_tr[ok]] = gtr[ok]
+            if len(in_te):
+                ok_te = ~np.isnan(gte[:, 0])
+                te[in_te[ok_te]] = gte[ok_te]
+        return tr, te
     has_tr = np.array([bool(t) for t in train_text])
     has_te = np.array([bool(t) for t in test_text])
     tr = np.full((len(train_text), len(TIERS)), np.nan)
@@ -252,6 +279,47 @@ def text_probs(train_text, y, test_text, folds, cfg):
         else:
             te[te_rows] = predict(fit(np.where(has_tr)[0]), te_texts)
     return tr, te
+
+
+def text_svd(train_text, test_text, cfg):
+    """ITER-28：TF-IDF（与文本模型同一分词）→ TruncatedSVD k 维。只在训练文本行上拟合，测试行只做变换；
+    空文本 → NaN。无标签，随机种子固定，结果确定。"""
+    tcfg, k = cfg["text"], int(cfg["text"]["svd_dims"])
+    has_tr = np.array([bool(t) for t in train_text])
+    has_te = np.array([bool(t) for t in test_text])
+    tr = np.full((len(train_text), k), np.nan)
+    te = np.full((len(test_text), k), np.nan)
+    vec = TfidfVectorizer(tokenizer=_tokens, lowercase=False, token_pattern=None,
+                          min_df=tcfg["min_df"], sublinear_tf=True)
+    Xf = vec.fit_transform([train_text[i] for i in np.where(has_tr)[0]])
+    k_eff = min(k, Xf.shape[1] - 1)
+    if k_eff < 1:
+        return tr, te
+    svd = TruncatedSVD(n_components=k_eff, algorithm="randomized", n_iter=5, random_state=int(cfg["seed"]))
+    tr[has_tr, :k_eff] = svd.fit_transform(Xf)
+    if has_te.any():
+        te[has_te, :k_eff] = svd.transform(vec.transform([test_text[i] for i in np.where(has_te)[0]]))
+    return tr, te
+
+
+def text_top_values(train_text, test_text, k):
+    """ITER-28：训练集里最高频的 k 个属性值（按出现商品数降序、同频按字符串）各做一列 0/1；
+    没有属性的商品整行 NaN（缺失 ≠ 没有这个值）。词表只取自训练行，与 TF-IDF 词表同口径。"""
+    from collections import Counter
+    cnt = Counter()
+    for t in train_text:
+        cnt.update(set(_tokens(t)))
+    vocab = [v for v, _ in sorted(cnt.items(), key=lambda kv: (-kv[1], kv[0]))[:k]]
+
+    def enc(texts):
+        M = np.full((len(texts), len(vocab)), np.nan)
+        for i, t in enumerate(texts):
+            if t:
+                toks = set(_tokens(t))
+                M[i] = [1.0 if v in toks else 0.0 for v in vocab]
+        return M
+
+    return enc(train_text), enc(test_text), len(vocab)
 
 
 # ---------------------------------------------------------------- 主入口
@@ -437,12 +505,35 @@ def build_features(train, test, aux, cfg, test_hist_lag=0):
 
     if "attr_text" in groups:
         tt = allx["attr_vals"].values
-        tr, te = text_probs(list(tt[is_tr]), y, list(tt[~is_tr]), folds, cfg)
+        tcfg = cfg["text"]
+        if tcfg.get("by_group"):
+            cg = allx["cate_group"].values
+            tr, te = text_probs(list(tt[is_tr]), y, list(tt[~is_tr]), folds, cfg,
+                                train_group=cg[is_tr], test_group=cg[~is_tr])
+        else:
+            tr, te = text_probs(list(tt[is_tr]), y, list(tt[~is_tr]), folds, cfg)
         for j, t in enumerate(TIERS):
             Xtr["txt_p_" + t] = tr[:, j]
             Xte["txt_p_" + t] = te[:, j]
         Xtr["txt_egain"] = tr @ GAIN_VEC / 15.0
         Xte["txt_egain"] = te @ GAIN_VEC / 15.0
+        if tcfg.get("residual"):
+            # ITER-28：文本概率减去类目先验（同一套 OOF 折的 te_cate），只留类目之外的部分
+            if "te_cate_g" not in Xtr.columns:
+                raise ValueError("text.residual 需要 target_enc 组（te_cate_g / te_cate_sa）")
+            for X, P in ((Xtr, tr), (Xte, te)):
+                X["txt_res_g"] = P @ GAIN_VEC / 15.0 - X["te_cate_g"].values
+                X["txt_res_sa"] = P[:, 0] + P[:, 1] - X["te_cate_sa"].values
+        if int(tcfg.get("svd_dims", 0)) > 0:
+            str_, ste = text_svd(list(tt[is_tr]), list(tt[~is_tr]), cfg)
+            for j in range(str_.shape[1]):
+                Xtr["txt_svd_%02d" % j] = str_[:, j]
+                Xte["txt_svd_%02d" % j] = ste[:, j]
+        if int(tcfg.get("top_values", 0)) > 0:
+            vtr, vte, nv = text_top_values(list(tt[is_tr]), list(tt[~is_tr]), int(tcfg["top_values"]))
+            for j in range(nv):
+                Xtr["txt_v%03d" % j] = vtr[:, j]
+                Xte["txt_v%03d" % j] = vte[:, j]
 
     drop = list(cfg.get("drop_features") or [])
     if drop:
