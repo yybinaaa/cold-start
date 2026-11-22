@@ -2555,7 +2555,7 @@ python3 experiments/audit_iter24.py
 
 - **日期**：2026-11-22
 - **执行**：Claude（方向由用户选定：先试新店的 LambdaRank 权重，再试新店决策）
-- **Issue / 分支**：见 PR / `iter-25/cold-rank-weight-margin`；官方评估见 ITER-26（排序权重）、ITER-27（放行阈值），按这个顺序跑
+- **Issue / 分支**：PR #45 / `iter-25/cold-rank-weight-margin`；官方评估见 ITER-26（排序权重）、ITER-27（放行阈值），按这个顺序跑
 - **工作方式**：不做本地多配置冒烟；只做逐位回归和单折的开关行为检查（只训练一次，各开关复用同一组模型）。
 - **编号说明**：本条目不新增事实编号，F87 起留给 ITER-26。
 
