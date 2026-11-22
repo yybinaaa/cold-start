@@ -9,6 +9,7 @@
 import numpy as np
 import pandas as pd
 import scipy.sparse as sp
+from sklearn.decomposition import TruncatedSVD
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import StratifiedKFold
@@ -124,6 +125,45 @@ def _asof_shop_price(shop, cate, price, bnum):
     return pd.DataFrame(out)
 
 
+# ITER-19：价格相对位置列的填补对象与方法
+PRICE_FILL_COLS = ("price_pct_cate", "log_price_rel_cate", "price_pct_group")
+PRICE_FILL_METHODS = ("median", "mean", "shop_mean", "p25", "p75", "cate_median")
+
+
+def _asof_fill(values, shop, bnum, method, cate=None):
+    """给缺失值一个按批次截止的填补值：批次 Bk 的商品只用 listing_batch ≤ Bk 的有值商品（无标签，README §7）。
+
+    median / mean / p25 / p75：全体有值商品的中位数 / 平均数 / 25 分位 / 75 分位（ITER-23 加 p25、p75）；
+    cate_median：同类目（cate_code）有值商品的中位数（ITER-23）；
+    shop_mean：同店有值商品的平均数（含本批次）。
+    cate_median / shop_mean 在同类目 / 同店没有有值商品时保持缺失。
+    """
+    v = np.asarray(values, dtype=float).copy()
+    out = v.copy()
+    for k in sorted(set(bnum[~np.isnan(bnum)].tolist())):
+        idx = np.where((bnum == k) & np.isnan(v))[0]
+        if len(idx) == 0:
+            continue
+        ref = (bnum <= k) & ~np.isnan(v)
+        if not ref.any():
+            continue
+        if method == "median":
+            out[idx] = np.median(v[ref])
+        elif method == "mean":
+            out[idx] = np.mean(v[ref])
+        elif method == "p25":
+            out[idx] = np.percentile(v[ref], 25)
+        elif method == "p75":
+            out[idx] = np.percentile(v[ref], 75)
+        elif method == "cate_median":
+            m = pd.Series(v[ref]).groupby(cate[ref]).median()
+            out[idx] = pd.Series(cate[idx]).map(m).values
+        else:
+            m = pd.Series(v[ref]).groupby(shop[ref]).mean()
+            out[idx] = pd.Series(shop[idx]).map(m).values
+    return out
+
+
 # ---------------------------------------------------------------- 目标编码
 def _te_stats(keys, y, prior_gain, prior_sa, m):
     df = pd.DataFrame({"k": keys, "g": GAIN_VEC[y] / 15.0, "sa": (y <= 1).astype(float)})
@@ -156,9 +196,35 @@ def target_encode(train_keys, y, test_keys, folds, m):
 
 
 # ---------------------------------------------------------------- 文本
-def text_probs(train_text, y, test_text, folds, cfg):
-    """attr_vals → 5 档概率（OOF）。空文本 → NaN（让树走缺失分支）。"""
+def text_probs(train_text, y, test_text, folds, cfg, train_group=None, test_group=None):
+    """attr_vals → 5 档概率（OOF）。空文本 → NaN（让树走缺失分支）。
+
+    ITER-28 text.by_group：传入 train_group / test_group（类目组）时，训练文本行 ≥ group_min_rows 的组
+    用只在本组数据上训练的模型（同一套 OOF 折，取与本组的交集）覆盖全局模型的结果。
+    """
     tcfg = cfg["text"]
+    if train_group is not None:
+        tr, te = text_probs(train_text, y, test_text, folds, cfg)
+        tg, sg = np.asarray(train_group), np.asarray(test_group)
+        has_tr = np.array([bool(t) for t in train_text])
+        for g in sorted(set(tg[has_tr].tolist())):
+            in_tr = np.where(tg == g)[0]
+            if has_tr[in_tr].sum() < int(tcfg["group_min_rows"]):
+                continue
+            in_te = np.where(sg == g)[0]
+            loc = np.full(len(tg), -1)
+            loc[in_tr] = np.arange(len(in_tr))
+            sub_folds = [(loc[f][loc[f] >= 0], loc[o][loc[o] >= 0]) for f, o in folds]
+            if any(len(f) == 0 for f, _ in sub_folds):
+                continue
+            gtr, gte = text_probs([train_text[i] for i in in_tr], y[in_tr],
+                                  [test_text[i] for i in in_te], sub_folds, cfg)
+            ok = ~np.isnan(gtr[:, 0])
+            tr[in_tr[ok]] = gtr[ok]
+            if len(in_te):
+                ok_te = ~np.isnan(gte[:, 0])
+                te[in_te[ok_te]] = gte[ok_te]
+        return tr, te
     has_tr = np.array([bool(t) for t in train_text])
     has_te = np.array([bool(t) for t in test_text])
     tr = np.full((len(train_text), len(TIERS)), np.nan)
@@ -215,7 +281,65 @@ def text_probs(train_text, y, test_text, folds, cfg):
     return tr, te
 
 
+def text_svd(train_text, test_text, cfg):
+    """ITER-28：TF-IDF（与文本模型同一分词）→ TruncatedSVD k 维。只在训练文本行上拟合，测试行只做变换；
+    空文本 → NaN。无标签，随机种子固定，结果确定。"""
+    tcfg, k = cfg["text"], int(cfg["text"]["svd_dims"])
+    has_tr = np.array([bool(t) for t in train_text])
+    has_te = np.array([bool(t) for t in test_text])
+    tr = np.full((len(train_text), k), np.nan)
+    te = np.full((len(test_text), k), np.nan)
+    vec = TfidfVectorizer(tokenizer=_tokens, lowercase=False, token_pattern=None,
+                          min_df=tcfg["min_df"], sublinear_tf=True)
+    Xf = vec.fit_transform([train_text[i] for i in np.where(has_tr)[0]])
+    k_eff = min(k, Xf.shape[1] - 1)
+    if k_eff < 1:
+        return tr, te
+    svd = TruncatedSVD(n_components=k_eff, algorithm="randomized", n_iter=5, random_state=int(cfg["seed"]))
+    tr[has_tr, :k_eff] = svd.fit_transform(Xf)
+    if has_te.any():
+        te[has_te, :k_eff] = svd.transform(vec.transform([test_text[i] for i in np.where(has_te)[0]]))
+    return tr, te
+
+
+def text_top_values(train_text, test_text, k):
+    """ITER-28：训练集里最高频的 k 个属性值（按出现商品数降序、同频按字符串）各做一列 0/1；
+    没有属性的商品整行 NaN（缺失 ≠ 没有这个值）。词表只取自训练行，与 TF-IDF 词表同口径。"""
+    from collections import Counter
+    cnt = Counter()
+    for t in train_text:
+        cnt.update(set(_tokens(t)))
+    vocab = [v for v, _ in sorted(cnt.items(), key=lambda kv: (-kv[1], kv[0]))[:k]]
+
+    def enc(texts):
+        M = np.full((len(texts), len(vocab)), np.nan)
+        for i, t in enumerate(texts):
+            if t:
+                toks = set(_tokens(t))
+                M[i] = [1.0 if v in toks else 0.0 for v in vocab]
+        return M
+
+    return enc(train_text), enc(test_text), len(vocab)
+
+
 # ---------------------------------------------------------------- 主入口
+# 价格组里的 4 个价格数值列（has_price_ref 不在内）——ITER-15 的 cold_price_mode / rank_cold_price_mode 置空的对象
+PRICE_NUM_COLS = ("log_price", "price_pct_cate", "log_price_rel_cate", "price_pct_group")
+
+
+def no_hist_rows(items, aux, lag, exclude_first_batch=True):
+    """上架时店铺历史为空（cum_sku <= 0 或无快照行）的商品 = 新店商品。
+
+    与 shop_hist 特征组同一个 join（data.join_shop_hist，只取 batch <= 上架批次的快照）、同一套滞后。
+    exclude_first_batch：最早一批（B01）所有店铺都"没有历史"，那是时间起点的假象而非新店，不算。
+    """
+    nh = join_shop_hist(items, aux["shop_hist"], lag)["cum_sku"].values <= 0
+    if exclude_first_batch:
+        b = batch_num(items["listing_batch"].values).values
+        nh = nh & (b > np.nanmin(b))
+    return nh
+
+
 def build_features(train, test, aux, cfg, test_hist_lag=0):
     """返回 Xtr, ytr, Xte, cat_cols（DataFrame 列顺序固定）。
 
@@ -260,6 +384,28 @@ def build_features(train, test, aux, cfg, test_hist_lag=0):
             med = tmp.groupby("cate")["p"].transform("median").values
             F["log_price_rel_cate"] = np.log1p(price) - np.log1p(med)
             F["price_pct_group"] = tmp.groupby("cg")["p"].rank(pct=True).values
+
+    if "price" in groups and cfg.get("price_fill_cols"):
+        # ITER-19：只填补价格相对位置列（has_price_ref 保留，模型仍知道哪些是填补的）。
+        # 在新店置空之前做：cold_price_mode / rank_cold_price_mode 仍会把新店的这些列重新置空。
+        # price_fill_scope=warm：只填有历史店铺的商品，新店商品保持缺失（新店定义同 no_hist_rows）。
+        keep_nan = None
+        if cfg.get("price_fill_scope", "all") == "warm":
+            lag_pf = np.where(is_tr, cfg["train_hist_lag"], test_hist_lag)
+            keep_nan = no_hist_rows(allx, aux, lag_pf, exclude_first_batch=True)
+        for c in cfg["price_fill_cols"]:
+            filled = _asof_fill(F[c].values, allx["shop_id"].values, bnum, cfg["price_fill_method"],
+                                cate=allx["cate_code"].values)
+            if keep_nan is not None:
+                filled = np.where(keep_nan, F[c].values, filled)
+            F[c] = filled
+
+    if "price" in groups and cfg.get("cold_price_mode", "keep") in ("mask", "mask_new"):
+        # ITER-15：新店 = 上架时店铺历史为空（与 shop_hist 组同一个 join、同一套滞后，训练 / 预测两侧一致）。
+        lag_cp = np.where(is_tr, cfg["train_hist_lag"], test_hist_lag)
+        no_hist = no_hist_rows(allx, aux, lag_cp, exclude_first_batch=cfg["cold_price_mode"] == "mask_new")
+        for c in PRICE_NUM_COLS:
+            F.loc[no_hist, c] = np.nan
 
     if "shop_price" in groups:
         sp = _asof_shop_price(allx["shop_id"].values, allx["cate_code"].values, price, bnum)
@@ -341,6 +487,15 @@ def build_features(train, test, aux, cfg, test_hist_lag=0):
             "fm_region": allx["fulfillment_mode"] + "|" + allx["supplier_region"],
             "smc_fm": allx["shop_main_cate"] + "|" + allx["fulfillment_mode"],
         }
+        # ITER-15：把"有无站内参照价"拼进键里（价格缺失是结构性的，不同类目里含义不同，F61）
+        hpr = allx["has_price_ref"]
+        extra = {
+            "smc_fm_hpr": allx["shop_main_cate"] + "|" + allx["fulfillment_mode"] + "|" + hpr,
+            "cg_fm_hpr": allx["cate_group"] + "|" + allx["fulfillment_mode"] + "|" + hpr,
+            "cate_hpr": allx["cate_code"] + "|" + hpr,
+        }
+        for name in cfg.get("te_extra_keys") or []:
+            keysets[name] = extra[name]
         for name, keys in keysets.items():
             k = keys.values
             tr, te = target_encode(k[is_tr], y, k[~is_tr], folds, cfg["te_smoothing"])
@@ -350,12 +505,35 @@ def build_features(train, test, aux, cfg, test_hist_lag=0):
 
     if "attr_text" in groups:
         tt = allx["attr_vals"].values
-        tr, te = text_probs(list(tt[is_tr]), y, list(tt[~is_tr]), folds, cfg)
+        tcfg = cfg["text"]
+        if tcfg.get("by_group"):
+            cg = allx["cate_group"].values
+            tr, te = text_probs(list(tt[is_tr]), y, list(tt[~is_tr]), folds, cfg,
+                                train_group=cg[is_tr], test_group=cg[~is_tr])
+        else:
+            tr, te = text_probs(list(tt[is_tr]), y, list(tt[~is_tr]), folds, cfg)
         for j, t in enumerate(TIERS):
             Xtr["txt_p_" + t] = tr[:, j]
             Xte["txt_p_" + t] = te[:, j]
         Xtr["txt_egain"] = tr @ GAIN_VEC / 15.0
         Xte["txt_egain"] = te @ GAIN_VEC / 15.0
+        if tcfg.get("residual"):
+            # ITER-28：文本概率减去类目先验（同一套 OOF 折的 te_cate），只留类目之外的部分
+            if "te_cate_g" not in Xtr.columns:
+                raise ValueError("text.residual 需要 target_enc 组（te_cate_g / te_cate_sa）")
+            for X, P in ((Xtr, tr), (Xte, te)):
+                X["txt_res_g"] = P @ GAIN_VEC / 15.0 - X["te_cate_g"].values
+                X["txt_res_sa"] = P[:, 0] + P[:, 1] - X["te_cate_sa"].values
+        if int(tcfg.get("svd_dims", 0)) > 0:
+            str_, ste = text_svd(list(tt[is_tr]), list(tt[~is_tr]), cfg)
+            for j in range(str_.shape[1]):
+                Xtr["txt_svd_%02d" % j] = str_[:, j]
+                Xte["txt_svd_%02d" % j] = ste[:, j]
+        if int(tcfg.get("top_values", 0)) > 0:
+            vtr, vte, nv = text_top_values(list(tt[is_tr]), list(tt[~is_tr]), int(tcfg["top_values"]))
+            for j in range(nv):
+                Xtr["txt_v%03d" % j] = vtr[:, j]
+                Xte["txt_v%03d" % j] = vte[:, j]
 
     drop = list(cfg.get("drop_features") or [])
     if drop:

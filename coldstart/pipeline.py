@@ -16,7 +16,7 @@ from scipy.stats import rankdata
 from .calibration import apply_calibration, fit_calibration, select_margin
 from .data import TIERS, batch_num
 from .decision import decision_gap, decisions_from_proba, scores_from_proba
-from .features import TIER_TO_Y, build_features
+from .features import PRICE_NUM_COLS, TIER_TO_Y, build_features, no_hist_rows
 from .model import fit_predict_proba, fit_predict_rank
 
 
@@ -35,6 +35,15 @@ def fit_bagged(train, test, aux, cfg, test_hist_lag=0, n_bags=None, with_rank=Tr
             query = train["listing_batch"].values
         else:
             query = (train["listing_batch"] + "|" + train["shop_main_cate"]).values
+    mask_tr = mask_te = None
+    if use_rank and cfg.get("rank_cold_price_mode", "keep") == "mask_new":
+        # ITER-15：新店定义与 features.no_hist_rows 一致；最早一批按训练 + 测试合并后的最早批次排除
+        both = pd.concat([train[["shop_id", "listing_batch"]], test[["shop_id", "listing_batch"]]],
+                         ignore_index=True)
+        lag = np.r_[np.full(len(train), cfg["train_hist_lag"], dtype=float),
+                    np.full(len(test), test_hist_lag, dtype=float)]
+        nh = no_hist_rows(both, aux, lag, exclude_first_batch=True)
+        mask_tr, mask_te = nh[:len(train)], nh[len(train):]
     Ps, Rs, backend, cols, rank_used = [], [], None, None, None
     for i in range(n_bags):
         c = copy.deepcopy(cfg)
@@ -43,7 +52,13 @@ def fit_bagged(train, test, aux, cfg, test_hist_lag=0, n_bags=None, with_rank=Tr
         P, backend, _ = fit_predict_proba(Xtr, ytr, Xte, cat_cols, c)
         Ps.append(P)
         if use_rank:
-            s, rank_used = fit_predict_rank(Xtr, ytr, Xte, cat_cols, c, query)
+            Xtr_r, Xte_r = Xtr, Xte
+            pc = [col for col in PRICE_NUM_COLS if col in Xtr.columns] if mask_tr is not None else []
+            if pc:  # 价格组或价格列被去掉时无需置空（ITER-18 的消融）
+                Xtr_r, Xte_r = Xtr.copy(), Xte.copy()
+                Xtr_r.loc[mask_tr, pc] = np.nan
+                Xte_r.loc[mask_te, pc] = np.nan
+            s, rank_used = fit_predict_rank(Xtr_r, ytr, Xte_r, cat_cols, c, query)
             Rs.append(_pct(s))
         cols = list(Xtr.columns)
     R = np.mean(Rs, axis=0) if Rs else None
@@ -87,6 +102,19 @@ def nested_predictions(train, aux, cfg):
     return np.vstack(Ps), np.concatenate(ys), used, np.concatenate(segs)
 
 
+def _nested_cold(train, aux, used, gap):
+    """嵌套预测各行是否为新店（与 nested_predictions 的行顺序一致：按 used 的批次依次拼接）。
+
+    新店定义同 features.no_hist_rows，滞后取嵌套的 gap（与嵌套预测时的 test_hist_lag 相同）。
+    """
+    b = batch_num(train["listing_batch"].values).values
+    out = []
+    for u in used:
+        sub = train[b == int(u[1:])].reset_index(drop=True)
+        out.append(no_hist_rows(sub, aux, np.full(len(sub), gap, dtype=float), exclude_first_batch=False))
+    return np.concatenate(out) if out else np.zeros(0, dtype=bool)
+
+
 def _segments(fulfillment):
     """calib_by=fulfillment 的分组：全托管 vs 非全托管（半托管与自运营样本少、分布相近，合并）。"""
     return np.where(np.asarray(fulfillment) == "全托管", "full", "other")
@@ -120,7 +148,13 @@ def run(train, test, aux, cfg, test_hist_lag=0):
             "calibration": None, "margin": float(cfg["decision_margin"]), "nested_batches": []}
 
     P_dec, margin = P, float(cfg["decision_margin"])
-    if cfg["calibration"] != "none" or cfg["margin_mode"] == "nested":
+    nested = None
+    cold_te = None
+    if cfg.get("rank_weight_cold") is not None or cfg.get("cold_decision_margin") is not None:
+        # ITER-25：新店 = 上架时店铺无历史（测试集只有一个批次，不排除"最早一批"）
+        cold_te = no_hist_rows(test, aux, np.full(len(test), test_hist_lag, dtype=float), exclude_first_batch=False)
+        info["n_cold"] = int(cold_te.sum())
+    if cfg["calibration"] != "none" or cfg["margin_mode"] == "nested" or cfg.get("cold_decision_margin") == "nested":
         Pn, yn, used, segn = nested_predictions(train, aux, cfg)
         info["nested_batches"] = used
         if Pn is not None:
@@ -134,6 +168,7 @@ def run(train, test, aux, cfg, test_hist_lag=0):
                 info["margin_stats"] = mstat
             info["margin"] = margin
             info["n_nested"] = int(len(yn))
+            nested = (Pn, yn, used)
 
     P_score = P_dec if cfg["calib"]["apply_to_score"] else P
     pred = pd.DataFrame({"item_id": test["item_id"].values})
@@ -142,13 +177,68 @@ def run(train, test, aux, cfg, test_hist_lag=0):
     else:
         # 排序模型与期望增益按百分位混合（两者尺度不可比，只用顺序）
         w = float(cfg["rank_weight"])
+        if cfg.get("rank_weight_cold") is not None:
+            # ITER-25：新店商品用单独的权重；百分位仍在全体测试商品上计算，新老店分数可比
+            w = np.where(cold_te, float(cfg["rank_weight_cold"]), w)
         mixed = w * R + (1.0 - w) * _pct(scores_from_proba(P_score))
         pred["score"] = np.round(mixed, 6)
-    pred["decision"] = decisions_from_proba(P_dec, margin)
+    dec = decisions_from_proba(P_dec, margin)
+    cdm = cfg.get("cold_decision_margin")
+    if cdm is not None:
+        # ITER-25：新店商品单独的放行阈值；老店决策不变
+        m_cold = margin
+        if cdm == "nested":
+            if nested is not None:
+                Pn_c, yn_c, used_c = nested
+                cold_n = _nested_cold(train, aux, used_c, int(cfg["calib"]["gap"]))
+                if cold_n.sum() >= int(cfg["calib_min_rows"]):
+                    cc = cfg["calib"]
+                    m_cold, mstat_c = select_margin(Pn_c[cold_n], yn_c[cold_n],
+                                                    cc["margin_lo"], cc["margin_hi"], cc["margin_step"])
+                    info["cold_margin_stats"] = dict(mstat_c, n_nested_cold=int(cold_n.sum()))
+                else:
+                    info["cold_margin_stats"] = {"fallback": "global", "n_nested_cold": int(cold_n.sum())}
+        else:
+            m_cold = float(cdm)
+        info["cold_margin"] = float(m_cold)
+        dec = np.where(cold_te, decisions_from_proba(P_dec, m_cold), dec)
+    if cfg.get("warm_decision_overrides"):
+        # ITER-21：老店商品的决策改用另一套配置的五分类模型（自带嵌套校准）；排序分不变，新店决策不变。
+        cfg_w = copy.deepcopy(cfg)
+        cfg_w.update(copy.deepcopy(cfg["warm_decision_overrides"]))
+        cfg_w["warm_decision_overrides"] = {}
+        P_w, margin_w, info_w = _decision_proba(train, test, aux, cfg_w, test_hist_lag)
+        # 测试集只有一个批次，不能排除"最早一批"（否则全部被排除）
+        warm = ~no_hist_rows(test, aux, np.full(len(test), test_hist_lag, dtype=float),
+                             exclude_first_batch=False)
+        dec_w = decisions_from_proba(P_w, margin_w)
+        dec = np.where(warm, dec_w, dec)
+        P_dec = np.where(warm[:, None], P_w, P_dec)
+        info["warm_decision"] = {"n_warm": int(warm.sum()), "overrides": cfg["warm_decision_overrides"],
+                                 "calibration": info_w.get("calibration"), "margin": margin_w}
+    pred["decision"] = dec
     for j, t in enumerate(TIERS):
         pred["p_" + t] = P_dec[:, j]
     pred["gap"] = decision_gap(P_dec)
     return pred, info
+
+
+def _decision_proba(train, test, aux, cfg, test_hist_lag):
+    """只走决策链路：五分类（不训练排序模型）+ 嵌套校准 + margin。返回 (校准后概率, margin, info)。"""
+    P, _, _, _, _ = fit_bagged(train, test, aux, cfg, test_hist_lag=test_hist_lag, with_rank=False)
+    info = {}
+    P_dec, margin = P, float(cfg["decision_margin"])
+    if cfg["calibration"] != "none" or cfg["margin_mode"] == "nested":
+        Pn, yn, used, segn = nested_predictions(train, aux, cfg)
+        if Pn is not None:
+            if cfg["calibration"] != "none":
+                P_dec, Pn, params = calibrate_by_segment(
+                    P, _segments(test["fulfillment_mode"].values), Pn, yn, _segments(segn), cfg)
+                info["calibration"] = params
+            if cfg["margin_mode"] == "nested":
+                cc = cfg["calib"]
+                margin, _ = select_margin(Pn, yn, cc["margin_lo"], cc["margin_hi"], cc["margin_step"])
+    return P_dec, margin, info
 
 
 def write_submission(pred, path):

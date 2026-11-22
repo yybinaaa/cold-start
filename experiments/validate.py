@@ -178,6 +178,11 @@ def main():
     ap.add_argument("--drop-groups", default="", help="去掉的特征组，逗号分隔")
     ap.add_argument("--add-groups", default="", help="加上的可选特征组，逗号分隔（如 shop_hist_delta）")
     ap.add_argument("--drop-features", default="", help="按列名去掉的特征，逗号分隔（如 is_complete）；等价于 drop_features 配置")
+    ap.add_argument("--warm-decision-set", action="append",
+                    help="老店决策模型的配置覆盖（ITER-21），如 price_fill_method=shop_mean；"
+                         "列表型配置用逗号，如 price_fill_cols=price_pct_cate,price_pct_group")
+    ap.add_argument("--price-fill-cols", default="", help="填补的价格相对位置列，逗号分隔（price_pct_cate / log_price_rel_cate / price_pct_group）；等价于 price_fill_cols 配置")
+    ap.add_argument("--te-extra-keys", default="", help="额外目标编码键，逗号分隔（smc_fm_hpr / cg_fm_hpr / cate_hpr）；等价于 te_extra_keys 配置")
     ap.add_argument("--src", default=ROOT)
     ap.add_argument("--save-pred", action="store_true")
     ap.add_argument("--seeds", default="", help="逗号分隔的种子列表，如 1,2,3；为空则只用配置里的 seed")
@@ -197,6 +202,19 @@ def main():
     dropf = [c.strip() for c in a.drop_features.split(",") if c.strip()]
     if dropf:
         overrides["drop_features"] = dropf
+    pfc = [c.strip() for c in a.price_fill_cols.split(",") if c.strip()]
+    if pfc:
+        overrides["price_fill_cols"] = pfc
+    tek = [c.strip() for c in a.te_extra_keys.split(",") if c.strip()]
+    if tek:
+        overrides["te_extra_keys"] = tek
+    if a.warm_decision_set:
+        wdo = {}
+        for k, v in parse_set(a.warm_decision_set).items():
+            if isinstance(make_config().get(k), list) and isinstance(v, str):
+                v = [c.strip() for c in v.split(",") if c.strip()]
+            wdo[k] = v
+        overrides["warm_decision_overrides"] = wdo
     cfg = make_config(overrides)
     pkg = load_package(a.src)
     folds = [f.strip() for f in a.folds.split(",") if f.strip()]
@@ -225,6 +243,9 @@ def main():
                     run_info = {"margin": info["margin"], "calibration": info["calibration"],
                                 "nested_batches": info["nested_batches"],
                                 "margin_stats": info.get("margin_stats")}
+                    for k in ("n_cold", "cold_margin", "cold_margin_stats"):  # ITER-25 开关打开时才有
+                        if k in info:
+                            run_info[k] = info[k]
                 secs = time.time() - t0
                 m = official_metrics(pred, truth, test, train)
                 m.update({"seed": seed, "scenario": sc, "val_batch": vb, "n_train": len(train),

@@ -39,11 +39,48 @@ DEFAULT_CONFIG = {
     "price_ref": "asof",
     # ITER-10：构建完特征后按列名精确去掉的特征（名字必须存在，防止拼错后静默无效）
     "drop_features": [],
+    # ITER-15：新店（上架时店铺历史为空）的价格数值列处理（作用于全部模型）。
+    #   keep = 原行为；
+    #   mask = 训练与预测两侧统一把这些商品的 4 个价格数值列置空，只保留 has_price_ref。
+    #          依据：价格数值对新店排序有害（F49、ITER-13），而"有无参照价"对新店仍有用；
+    #   mask_new = 同 mask，但最早一批（B01）不置空——B01 所有店铺都"没有历史"，是时间起点的假象。
+    "cold_price_mode": "keep",
+    # ITER-15：只作用于排序模型（lambdarank）输入的新店价格置空。五分类模型（决策 + 一半排序分）不受影响。
+    #   keep = 原行为；mask_new = 排序模型训练 / 预测两侧把新店商品（定义同 cold_price_mode=mask_new）的
+    #   4 个价格数值列置空，只保留 has_price_ref。依据：cold_price_mode=mask_new 排序变好、新店决策变差（F63）。
+    #   ITER-17 起默认 mask_new（官方五种子 +0.002956，5/5，hidden +0.003756，决策逐位不变；F65、F69）。
+    "rank_cold_price_mode": "mask_new",
+    # ITER-19：价格相对位置列的缺失填补（默认不填，交给树模型原生处理缺失）。
+    #   price_fill_cols：PRICE_FILL_COLS 的子集；price_fill_method：median / mean / p25 / p75（全体有值商品，按批次截止）、
+    #   cate_median（同类目 cate_code 有值商品的中位数，按批次截止；ITER-23）
+    #   或 shop_mean（同店有值商品的均值，按批次截止；同店无有值商品的保持缺失）。
+    "price_fill_cols": [],
+    "price_fill_method": "median",
+    #   price_fill_scope：all = 所有缺失商品都填；warm = 只填有历史店铺的商品，新店商品保持缺失。
+    "price_fill_scope": "all",
+    # ITER-21：老店（上架时店铺有历史）的决策改用另一套五分类模型。字典里是相对当前配置的覆盖项
+    #   （顶层键，如 {"price_fill_cols": [...], "price_fill_method": "shop_mean"}）。用这套配置另训五分类
+    #   模型 + 嵌套校准，只替换老店商品的放行 / 驳回；排序分和新店决策与当前默认逐位相同。空 = 不启用。
+    "warm_decision_overrides": {
+        "price_fill_cols": ["price_pct_cate", "log_price_rel_cate", "price_pct_group"],
+        "price_fill_method": "shop_mean",
+        "feature_groups": ["item", "price", "shop_snapshot", "shop_hist", "category_trend", "batch_context", "target_enc"],
+        "n_bags": 3,
+    },
     "oof_folds": 5,
     "te_smoothing": 20.0,
+    # ITER-15：额外的目标编码键——把"有无站内参照价"（has_price_ref）拼进键里，让各类目在
+    # 有 / 无参照价两种状态下各有一个档位先验。可选：smc_fm_hpr / cg_fm_hpr / cate_hpr（见 TE_EXTRA_KEYS）
+    "te_extra_keys": [],
     # analyzer（ITER-04）：token = 按"；"切出的整段属性词（原行为）| char = 字符 2–3 gram | token_char = 两者拼接
     "text": {"min_df": 3, "C": 0.5, "max_iter": 2000, "analyzer": "token", "char_min_df": 5,
-             "char_max_features": 60000},
+             "char_max_features": 60000,
+             # ITER-28：属性文本的更细表示（全部默认关闭 = 原行为：只有 5 个档位概率 + 期望增益）
+             #   svd_dims：TF-IDF 降到 k 维直接作数值特征（txt_svd_*）；0 = 不加
+             #   top_values：最高频的 k 个属性值各做一列 0/1（txt_v###）；0 = 不加
+             #   by_group：按类目组分开训练文本模型（训练文本行 ≥ group_min_rows 的组），其余组用全局模型
+             #   residual：文本概率减去类目先验（te_cate），只留"类目之外"的部分（txt_res_g / txt_res_sa）
+             "svd_dims": 0, "top_values": 0, "by_group": False, "group_min_rows": 600, "residual": False},
     "gbdt": {
         "n_estimators": 400,
         "learning_rate": 0.03,
@@ -84,6 +121,14 @@ DEFAULT_CONFIG = {
     "rank_model": "lambdarank",
     # 排序分 = rank_weight·百分位(排序模型) + (1-rank_weight)·百分位(期望增益)；rank_model=none 时不生效
     "rank_weight": 0.5,
+    # ITER-25：新店商品（上架时店铺无历史）单独的排序权重。None = 与 rank_weight 相同。
+    #   新店的排序分 = rank_weight_cold·百分位(LambdaRank) + (1−rank_weight_cold)·百分位(期望增益)；
+    #   依据：LambdaRank 已看不到新店价格数值（ITER-17），期望增益那一半仍看得到（F72/F73）。只影响排序。
+    "rank_weight_cold": None,
+    # ITER-25：新店商品单独的放行阈值。None = 与全局 decision_margin 相同；数值 = 固定阈值；
+    #   "nested" = 在训练集内部嵌套时间预测的新店行上选代价最小的阈值（网格同 calib.margin_lo/hi/step）。
+    #   放行条件：E[驳回代价] − E[放行代价] ≥ 阈值；正值更严格。只影响新店决策。
+    "cold_decision_margin": None,
     "rank": {
         "n_estimators": None,      # None = 沿用 gbdt.n_estimators
         "learning_rate": None,     # None = 沿用 gbdt.learning_rate
@@ -93,6 +138,9 @@ DEFAULT_CONFIG = {
         "query": "batch_cate",
     },
 }
+
+# ITER-15：可选的额外目标编码键（has_price_ref 交叉）
+TE_EXTRA_KEYS = ("smc_fm_hpr", "cg_fm_hpr", "cate_hpr")
 
 CHOICES = {
     "backend": ("auto", "lightgbm", "sklearn"),
@@ -123,15 +171,53 @@ def make_config(overrides=None):
         raise ValueError("price_ref=%r 不在 all / asof 中" % cfg["price_ref"])
     if not isinstance(cfg["drop_features"], list):
         raise ValueError("drop_features 必须是列名列表")
+    if cfg["cold_price_mode"] not in ("keep", "mask", "mask_new"):
+        raise ValueError("cold_price_mode=%r 不在 keep / mask / mask_new 中" % cfg["cold_price_mode"])
+    if cfg["rank_cold_price_mode"] not in ("keep", "mask_new"):
+        raise ValueError("rank_cold_price_mode=%r 不在 keep / mask_new 中" % cfg["rank_cold_price_mode"])
+    from .features import PRICE_FILL_COLS, PRICE_FILL_METHODS
+    bad_pf = [c for c in cfg["price_fill_cols"] if c not in PRICE_FILL_COLS]
+    if not isinstance(cfg["price_fill_cols"], list) or bad_pf:
+        raise ValueError("price_fill_cols 必须是 %s 中的列表，收到 %r" % (PRICE_FILL_COLS, cfg["price_fill_cols"]))
+    if cfg["price_fill_method"] not in PRICE_FILL_METHODS:
+        raise ValueError("price_fill_method=%r 不在 %s 中" % (cfg["price_fill_method"], PRICE_FILL_METHODS))
+    if cfg["price_fill_scope"] not in ("all", "warm"):
+        raise ValueError("price_fill_scope=%r 不在 all / warm 中" % cfg["price_fill_scope"])
+    wdo = cfg["warm_decision_overrides"]
+    if not isinstance(wdo, dict):
+        raise ValueError("warm_decision_overrides 必须是字典，收到 %r" % (wdo,))
+    bad_w = [k for k in wdo if k not in DEFAULT_CONFIG or k == "warm_decision_overrides"]
+    if bad_w:
+        raise ValueError("warm_decision_overrides 里有未知或不允许的键: %s" % bad_w)
+    if wdo:
+        # 覆盖项本身也要合法（取值范围、列名等）；内层显式置空，避免默认值非空时无限递归（ITER-22 F82）
+        make_config(dict(copy.deepcopy(wdo), warm_decision_overrides={}))
+    bad_te = [k for k in cfg["te_extra_keys"] if k not in TE_EXTRA_KEYS]
+    if not isinstance(cfg["te_extra_keys"], list) or bad_te:
+        raise ValueError("te_extra_keys 必须是 %s 中的列表，收到 %r" % (TE_EXTRA_KEYS, cfg["te_extra_keys"]))
     for key, allowed in CHOICES.items():
         if cfg[key] not in allowed:
             raise ValueError("%s=%r 不在可选值 %s 中" % (key, cfg[key], allowed))
     if int(cfg["n_bags"]) < 1 or int(cfg["calib"]["n_bags"]) < 1:
         raise ValueError("n_bags 必须 >= 1")
+    tx = cfg["text"]
+    for key, hi in (("svd_dims", 64), ("top_values", 300)):
+        v = tx[key]
+        if isinstance(v, bool) or not isinstance(v, int) or not 0 <= v <= hi:
+            raise ValueError("text.%s 必须是 0–%d 的整数，收到 %r" % (key, hi, v))
+    for key in ("by_group", "residual"):
+        if not isinstance(tx[key], bool):
+            raise ValueError("text.%s 必须是 true / false，收到 %r" % (key, tx[key]))
     if cfg["text"]["analyzer"] not in ("token", "char", "token_char"):
         raise ValueError("text.analyzer=%r 不在 token / char / token_char 中" % cfg["text"]["analyzer"])
     if not 0.0 <= float(cfg["rank_weight"]) <= 1.0:
         raise ValueError("rank_weight 必须在 [0, 1]")
+    rwc = cfg["rank_weight_cold"]
+    if rwc is not None and not (isinstance(rwc, (int, float)) and 0.0 <= float(rwc) <= 1.0):
+        raise ValueError("rank_weight_cold 必须是 None 或 [0, 1] 内的数，收到 %r" % (rwc,))
+    cdm = cfg["cold_decision_margin"]
+    if cdm is not None and cdm != "nested" and not isinstance(cdm, (int, float)):
+        raise ValueError("cold_decision_margin 必须是 None、数值或 \"nested\"，收到 %r" % (cdm,))
     if cfg["rank"]["query"] not in ("batch_cate", "batch"):
         raise ValueError("rank.query=%r 不在 batch_cate / batch 中" % cfg["rank"]["query"])
     return cfg
