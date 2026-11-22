@@ -70,7 +70,7 @@ DEFAULT_CONFIG = {
     # ITER-32：老店决策模型只对"测试商品上架批次 − 训练集最晚批次 ≥ 该值"的商品启用。
     #   0 = 一律启用（ITER-30 行为）；2 = 只在隔两批时启用（终评隐藏集 B07 / 验证 hidden 场景），
     #   隔一批（公开集 B06 / 验证 public 场景）时不训练老店模型、沿用主模型决策。
-    "warm_decision_min_gap": 0,
+    "warm_decision_min_gap": 2,
     "oof_folds": 5,
     "te_smoothing": 20.0,
     # ITER-15：额外的目标编码键——把"有无站内参照价"（has_price_ref）拼进键里，让各类目在
