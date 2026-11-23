@@ -19,6 +19,10 @@ FEATURE_GROUPS = [
 OPTIONAL_FEATURE_GROUPS = [
     "shop_hist_delta",  # ITER-06：店铺历史动态（命中率 / GMV 相对上次快照的变化、最近一批新上款数）
     "shop_price",       # ITER-10：店铺价格定位（同店、batch ≤ 当前批次的有价商品），价格缺失的商品也能拿到
+    # ITER-33：
+    "shop_past_tiers",     # 本店更早批次训练商品的完整档位分布（历史表只给 S/A 命中率分档）
+    "attr_twin",           # 属性原文（词集合）完全相同的更早商品的档位，含"别家店的同款"；本批同款数
+    "batch_shop_profile",  # 本店本批上新行为（类目数、每类目款数、有参照价比例、平均属性种类），无标签
 ]
 
 DEFAULT_CONFIG = {
