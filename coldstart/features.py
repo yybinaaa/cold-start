@@ -340,6 +340,68 @@ def no_hist_rows(items, aux, lag, exclude_first_batch=True):
     return nh
 
 
+def _attr_key(s):
+    """属性原文的规范形：去重排序后的词集合（ITER-33 同款键）；空文本 → 空串。"""
+    return "；".join(sorted(set(_tokens(s)))) if s else ""
+
+
+def _past_counts(key_tr, b_tr, y_tr, key_te, b_te_cut):
+    """按键统计"更早批次"训练商品的 5 档计数（ITER-33）。
+
+    训练行：同键、批次 < 本行批次的训练商品（本行和同批兄弟商品都不算）；
+    测试行：同键、批次 < b_te_cut 的训练商品（b_te_cut = 测试批次 − test_hist_lag，
+    公开 / 隐藏场景和终评下都等于全部训练商品）。空键（""）不参与。
+    返回 {"tr": (总计数, 最近一个有记录批次的计数, 有记录的批次数), "te": 同上}，计数为 (n, 5)。
+    """
+    key_tr = np.asarray(key_tr, dtype=object)
+    key_te = np.asarray(key_te, dtype=object)
+    keys = pd.Index(sorted(set(k for k in key_tr.tolist() if k)))
+    k_tr = keys.get_indexer(key_tr)
+    k_te = keys.get_indexer(key_te)
+    k_tr[key_tr == ""] = -1
+    k_te[key_te == ""] = -1
+    nb = int(max(np.max(b_tr), np.max(b_te_cut))) + 2
+    cnt = np.zeros((max(len(keys), 1), nb, 5))
+    ok = k_tr >= 0
+    np.add.at(cnt, (k_tr[ok], b_tr[ok].astype(int), y_tr[ok]), 1.0)
+    cum = np.cumsum(cnt, axis=1)                      # cum[:, b] = 批次 <= b
+    has = cnt.sum(axis=2) > 0
+    cum_nb = np.cumsum(has, axis=1)
+
+    def lookup(kidx, cut):
+        cut = np.asarray(cut, dtype=int)
+        n = len(kidx)
+        tot, last, nbat = np.zeros((n, 5)), np.zeros((n, 5)), np.zeros(n)
+        sel = (kidx >= 0) & (cut >= 1)
+        c = np.clip(cut - 1, 0, nb - 1)
+        tot[sel] = cum[kidx[sel], c[sel]]
+        nbat[sel] = cum_nb[kidx[sel], c[sel]]
+        for b in range(nb):                            # 最近一个 < cut 且有记录的批次
+            m = sel & (b < cut)
+            m[m] = has[kidx[m], b]
+            last[m] = cnt[kidx[m], b]
+        return tot, last, nbat
+
+    return {"tr": lookup(k_tr, b_tr), "te": lookup(k_te, b_te_cut)}
+
+
+def _tier_stats(cnt, prefix, prior, shrink=2.0):
+    """5 档计数 → 件数、平均增益、收缩后的平均增益、S/A、B、C/D、D 占比；没有记录时为 NaN（件数为 0）。"""
+    n = cnt.sum(axis=1)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        inv = np.where(n > 0, 1.0 / np.maximum(n, 1.0), np.nan)
+        g = cnt @ GAIN_VEC
+        return {
+            prefix + "_n": n,
+            prefix + "_gain": g * inv,
+            prefix + "_gain_shrunk": np.where(n > 0, (g + prior * shrink) / (n + shrink), np.nan),
+            prefix + "_sa": (cnt[:, 0] + cnt[:, 1]) * inv,
+            prefix + "_b": cnt[:, 2] * inv,
+            prefix + "_cd": (cnt[:, 3] + cnt[:, 4]) * inv,
+            prefix + "_d": cnt[:, 4] * inv,
+        }
+
+
 def build_features(train, test, aux, cfg, test_hist_lag=0):
     """返回 Xtr, ytr, Xte, cat_cols（DataFrame 列顺序固定）。
 
@@ -477,8 +539,66 @@ def build_features(train, test, aux, cfg, test_hist_lag=0):
         bsize = tmp.groupby("b")["b"].transform("size").values
         F["bc_cate_share"] = tmp.groupby(["b", "cate"])["cate"].transform("size").values / bsize
 
+    if "batch_shop_profile" in groups:
+        # ITER-33：本店本批上新行为（上架当天可见、无标签），新店也有
+        natt = to_num(allx["n_attr_types"]).where(lambda v: v >= 0).values
+        tmp = pd.DataFrame({"b": allx["listing_batch"].values, "shop": allx["shop_id"].values,
+                            "cate": allx["cate_code"].values, "hpr": to_num(allx["has_price_ref"]).values,
+                            "natt": natt})
+        g = tmp.groupby(["b", "shop"])
+        n_items = g["shop"].transform("size").values.astype(float)
+        n_cate = g["cate"].transform("nunique").values.astype(float)
+        F["bsp_n_cate"] = n_cate
+        F["bsp_cate_focus"] = n_items / n_cate
+        F["bsp_price_cov"] = g["hpr"].transform("mean").values
+        F["bsp_attr_mean"] = g["natt"].transform("mean").values
+        F["bsp_same_cate_n"] = tmp.groupby(["b", "shop", "cate"])["shop"].transform("size").values.astype(float)
+
+    if "attr_twin" in groups:
+        # ITER-33：本批同款（属性词集合相同）的件数与店铺数，无标签
+        akey = allx["attr_vals"].map(_attr_key).values
+        tmp = pd.DataFrame({"b": allx["listing_batch"].values, "k": akey, "shop": allx["shop_id"].values})
+        g = tmp.groupby(["b", "k"])
+        has_k = akey != ""
+        F["tw_batch_n"] = np.where(has_k, g["k"].transform("size").values, np.nan)
+        F["tw_batch_shops"] = np.where(has_k, g["shop"].transform("nunique").values, np.nan)
+
     Xtr = F[is_tr].reset_index(drop=True)
     Xte = F[~is_tr].reset_index(drop=True)
+
+    if "shop_past_tiers" in groups or "attr_twin" in groups:
+        b_tr_n = bnum[is_tr].astype(int)
+        b_te_cut = bnum[~is_tr].astype(int) - int(test_hist_lag)
+        prior = float(np.mean(GAIN_VEC[y]))
+
+    if "shop_past_tiers" in groups:
+        # ITER-33：本店更早批次训练商品的完整档位分布（训练行只看更早批次，测试行看全部训练商品）
+        shop = allx["shop_id"].values
+        pc = _past_counts(shop[is_tr], b_tr_n, y, shop[~is_tr], b_te_cut)
+        for X, (tot, last, nbat) in ((Xtr, pc["tr"]), (Xte, pc["te"])):
+            for name, v in _tier_stats(tot, "sp", prior).items():
+                X[name] = v
+            n_last = last.sum(axis=1)
+            with np.errstate(invalid="ignore", divide="ignore"):
+                X["sp_prev_gain"] = np.where(n_last > 0, (last @ GAIN_VEC) / np.maximum(n_last, 1.0), np.nan)
+            X["sp_nbatch"] = nbat
+
+    if "attr_twin" in groups:
+        # ITER-33：属性词集合完全相同的更早训练商品（同款）；"别家店"= 去掉本店自己的同款
+        akey = allx["attr_vals"].map(_attr_key).values
+        shop = allx["shop_id"].values
+        ks = np.where(akey != "", akey + "|" + shop, "")
+        pa = _past_counts(akey[is_tr], b_tr_n, y, akey[~is_tr], b_te_cut)
+        ps = _past_counts(ks[is_tr], b_tr_n, y, ks[~is_tr], b_te_cut)
+        for X, part in ((Xtr, "tr"), (Xte, "te")):
+            tot = pa[part][0]
+            other = tot - ps[part][0]
+            st = _tier_stats(tot, "tw", prior)
+            for name in ("tw_n", "tw_gain", "tw_sa", "tw_cd"):
+                X[name] = st[name]
+            so = _tier_stats(other, "two", prior)
+            X["tw_other_n"] = so["two_n"]
+            X["tw_other_gain"] = so["two_gain"]
 
     if "target_enc" in groups:
         keysets = {
