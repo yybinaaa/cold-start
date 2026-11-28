@@ -87,6 +87,9 @@ DEFAULT_CONFIG = {
     "sample_weight_decay": 1.0,
     "cold_decision_overrides": {},
     "xgb_bags": 0,
+    # ITER-36：True 时 xgb_bags 个 XGBoost 只进排序分的期望增益部分；决策链路（主模型校准、嵌套、
+    #   老店 / 新店模型）都只用 LightGBM。ITER-35：XGBoost 让排序 +0.0036（5/5）但老店决策 −0.0199（0/5）
+    "xgb_score_only": False,
     "oof_folds": 5,
     "te_smoothing": 20.0,
     # ITER-15：额外的目标编码键——把"有无站内参照价"（has_price_ref）拼进键里，让各类目在
@@ -229,6 +232,10 @@ def make_config(overrides=None):
     xb = cfg["xgb_bags"]
     if isinstance(xb, bool) or not isinstance(xb, int) or xb < 0:
         raise ValueError("xgb_bags 必须是 >= 0 的整数，收到 %r" % (xb,))
+    if not isinstance(cfg["xgb_score_only"], bool):
+        raise ValueError("xgb_score_only 必须是 true / false，收到 %r" % (cfg["xgb_score_only"],))
+    if cfg["xgb_score_only"] and cfg["calib"]["apply_to_score"]:
+        raise ValueError("xgb_score_only 与 calib.apply_to_score 不能同时打开")
     cdo = cfg["cold_decision_overrides"]
     if not isinstance(cdo, dict):
         raise ValueError("cold_decision_overrides 必须是字典，收到 %r" % (cdo,))
