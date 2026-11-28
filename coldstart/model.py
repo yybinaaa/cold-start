@@ -99,7 +99,7 @@ def fit_predict_proba(Xtr, ytr, Xte, cat_cols, cfg, sample_weight=None, backend=
 RANK_LABEL_GAIN = [0, 1, 3, 7, 15]
 
 
-def fit_predict_rank(Xtr, ytr, Xte, cat_cols, cfg, query_tr, sample_weight=None):
+def fit_predict_rank(Xtr, ytr, Xte, cat_cols, cfg, query_tr, sample_weight=None, backend=None):
     """排序专用模型（ITER-04）。返回 (test_scores[n], 实际用到的模型名)。
 
     rank_model=lambdarank：LightGBM lambdarank，查询组 = query_tr（训练集的 批次|shop_main_cate），
@@ -111,12 +111,35 @@ def fit_predict_rank(Xtr, ytr, Xte, cat_cols, cfg, query_tr, sample_weight=None)
     import pandas as pd
 
     kind = cfg["rank_model"]
-    backend = resolve_backend(cfg["backend"])
+    backend = resolve_backend(backend or cfg["backend"])
     g, rk = cfg["gbdt"], cfg["rank"]
     keep = [c for c in Xtr.columns if Xtr[c].notna().any()]
     Xtr, Xte = Xtr[keep], Xte[keep]
     cats = [c for c in cat_cols if c in keep]
     y_gain = np.array([15.0, 7.0, 3.0, 1.0, 0.0])[ytr] / 15.0
+    if backend == "xgboost":
+        # ITER-37：XGBoost 排序模型。rank:ndcg 默认增益 2^rel − 1，rel = 4 − 档位编号 → 15/7/3/1/0，
+        # 与 LightGBM lambdarank（RANK_LABEL_GAIN）和官方 NDCG 一致；查询组与截断位置同上
+        import xgboost as xgb
+        if kind != "lambdarank":
+            raise ValueError("XGBoost 排序模型只支持 rank_model=lambdarank")
+        codes, _ = pd.factorize(pd.Series(query_tr, dtype=object), sort=True)
+        order = np.argsort(codes, kind="mergesort")
+        gw = None
+        if sample_weight is not None:  # XGBoost 排序任务的权重按查询组给（组内平均）
+            w = np.asarray(sample_weight, dtype=float)
+            gw = np.bincount(codes, weights=w) / np.bincount(codes)
+        model = xgb.XGBRanker(
+            objective="rank:ndcg", ndcg_exp_gain=True,
+            lambdarank_pair_method="topk", lambdarank_num_pair_per_sample=rk["truncation_level"],
+            n_estimators=rk["n_estimators"] or g["n_estimators"],
+            learning_rate=rk["learning_rate"] or g["learning_rate"],
+            max_depth=0, max_leaves=g["num_leaves"], grow_policy="lossguide", tree_method="hist",
+            subsample=g["subsample"], colsample_bytree=g["colsample_bytree"], reg_lambda=g["reg_lambda"],
+            random_state=cfg["seed"], n_jobs=cfg["n_threads"], verbosity=0,
+        )
+        model.fit(Xtr.iloc[order].values.astype(float), (4 - ytr)[order], qid=codes[order], sample_weight=gw)
+        return np.asarray(model.predict(Xte.values.astype(float)), dtype=float), "xgboost-rank-ndcg"
     if backend == "lightgbm":
         import lightgbm as lgb
         common = dict(

@@ -72,6 +72,19 @@ def fit_bagged(train, test, aux, cfg, test_hist_lag=0, n_bags=None, with_rank=Tr
                     np.full(len(test), test_hist_lag, dtype=float)]
         nh = no_hist_rows(both, aux, lag, exclude_first_batch=True)
         mask_tr, mask_te = nh[:len(train)], nh[len(train):]
+    def rank_inputs(c, Xtr, Xte, cat_cols):
+        """LambdaRank / XGBoost 排序模型的输入：排序专用特征（ITER-35）+ 新店价格置空（ITER-17）。"""
+        Xtr_r, Xte_r, cat_r = Xtr, Xte, cat_cols
+        if rank_own:  # ITER-35：排序专用特征；五分类的输入不变
+            Xtr_r, _, Xte_r, cat_r = build_features(train, test, aux, _rank_feature_cfg(c),
+                                                    test_hist_lag=test_hist_lag)
+        pc = [col for col in PRICE_NUM_COLS if col in Xtr_r.columns] if mask_tr is not None else []
+        if pc:  # 价格组或价格列被去掉时无需置空（ITER-18 的消融）
+            Xtr_r, Xte_r = Xtr_r.copy(), Xte_r.copy()
+            Xtr_r.loc[mask_tr, pc] = np.nan
+            Xte_r.loc[mask_te, pc] = np.nan
+        return Xtr_r, Xte_r, cat_r
+
     Ps, Rs, backend, cols, rank_used = [], [], None, None, None
     for i in range(n_bags):
         c = copy.deepcopy(cfg)
@@ -80,15 +93,7 @@ def fit_bagged(train, test, aux, cfg, test_hist_lag=0, n_bags=None, with_rank=Tr
         P, backend, _ = fit_predict_proba(Xtr, ytr, Xte, cat_cols, c, sample_weight=w_tr)
         Ps.append(P)
         if use_rank:
-            Xtr_r, Xte_r, cat_r = Xtr, Xte, cat_cols
-            if rank_own:  # ITER-35：排序专用特征；五分类的输入不变
-                Xtr_r, _, Xte_r, cat_r = build_features(train, test, aux, _rank_feature_cfg(c),
-                                                        test_hist_lag=test_hist_lag)
-            pc = [col for col in PRICE_NUM_COLS if col in Xtr_r.columns] if mask_tr is not None else []
-            if pc:  # 价格组或价格列被去掉时无需置空（ITER-18 的消融）
-                Xtr_r, Xte_r = Xtr_r.copy(), Xte_r.copy()
-                Xtr_r.loc[mask_tr, pc] = np.nan
-                Xte_r.loc[mask_te, pc] = np.nan
+            Xtr_r, Xte_r, cat_r = rank_inputs(c, Xtr, Xte, cat_cols)
             s, rank_used = fit_predict_rank(Xtr_r, ytr, Xte_r, cat_r, c, query, sample_weight=w_tr)
             Rs.append(_pct(s))
         cols = list(Xtr.columns)
@@ -99,6 +104,17 @@ def fit_bagged(train, test, aux, cfg, test_hist_lag=0, n_bags=None, with_rank=Tr
         Xtr, ytr, Xte, cat_cols = build_features(train, test, aux, c, test_hist_lag=test_hist_lag)
         P, _, _ = fit_predict_proba(Xtr, ytr, Xte, cat_cols, c, sample_weight=w_tr, backend="xgboost")
         Ps.append(P)
+    n_xrank = int(cfg.get("xgb_rank_bags", 0)) if use_rank else 0
+    for j in range(n_xrank):
+        # ITER-37：额外的 XGBoost 排序模型，种子接在五分类各袋之后；百分位与各袋 LambdaRank 一起平均
+        c = copy.deepcopy(cfg)
+        c["seed"] = int(cfg["seed"]) + 1000 * (n_bags + n_xgb + j)
+        Xtr, ytr, Xte, cat_cols = build_features(train, test, aux, c, test_hist_lag=test_hist_lag)
+        Xtr_r, Xte_r, cat_r = rank_inputs(c, Xtr, Xte, cat_cols)
+        s, _ = fit_predict_rank(Xtr_r, ytr, Xte_r, cat_r, c, query, sample_weight=w_tr, backend="xgboost")
+        Rs.append(_pct(s))
+    if n_xrank:
+        rank_used = "%s+%d×xgboost-rank" % (rank_used, n_xrank)
     R = np.mean(Rs, axis=0) if Rs else None
     if return_parts:
         return np.mean(Ps[:n_bags], axis=0), R, backend, cols, rank_used, np.mean(Ps, axis=0)
