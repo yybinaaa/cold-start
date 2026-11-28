@@ -44,7 +44,10 @@ def combined(c, key="total"):
 def main():
     ref = cells("ITER35_ref")
     g32 = cells("ITER32_gated")
-    C = {name: cells("ITER35_" + name) for name in CONFIGS}
+    missing = [n for n in CONFIGS if not (RESULTS / ("ITER35_%s.json" % n)).exists()]
+    for n in missing:
+        print("[缺失] ITER35_%s.json 不存在（运行出错？），以下表格不含该配置，需要 Claude 复核" % n)
+    C = {name: cells("ITER35_" + name) for name in CONFIGS if name not in missing}
 
     bad = []
     for k, m in ref.items():
