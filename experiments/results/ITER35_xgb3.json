@@ -1,0 +1,2894 @@
+{
+  "tag": "ITER35_xgb3",
+  "method": "model",
+  "time": "2026-11-28T15:01:16",
+  "git_commit": "5590234",
+  "backend": "lightgbm",
+  "versions": {
+    "python": "3.9.6",
+    "numpy": "1.26.4",
+    "pandas": "2.2.3",
+    "scipy": "1.13.1",
+    "sklearn": "1.5.2",
+    "lightgbm": "4.5.0",
+    "xgboost": "2.1.4"
+  },
+  "folds": [
+    "B04",
+    "B05"
+  ],
+  "scenarios": [
+    "public",
+    "hidden"
+  ],
+  "seeds": [
+    1,
+    2,
+    3,
+    4,
+    5
+  ],
+  "config": {
+    "seed": 2026,
+    "n_threads": 1,
+    "backend": "lightgbm",
+    "feature_groups": [
+      "item",
+      "price",
+      "attr_text",
+      "shop_snapshot",
+      "shop_hist",
+      "category_trend",
+      "batch_context",
+      "target_enc"
+    ],
+    "train_hist_lag": 0,
+    "cold_mask_frac": 0.0,
+    "price_ref": "asof",
+    "drop_features": [],
+    "cold_price_mode": "keep",
+    "rank_cold_price_mode": "mask_new",
+    "price_fill_cols": [],
+    "price_fill_method": "median",
+    "price_fill_scope": "all",
+    "warm_decision_overrides": {
+      "price_fill_cols": [
+        "price_pct_cate",
+        "log_price_rel_cate",
+        "price_pct_group"
+      ],
+      "price_fill_method": "shop_mean",
+      "feature_groups": [
+        "item",
+        "price",
+        "shop_snapshot",
+        "shop_hist",
+        "category_trend",
+        "batch_context",
+        "target_enc"
+      ],
+      "n_bags": 3
+    },
+    "warm_decision_min_gap": 2,
+    "rank_extra_groups": [],
+    "rank_text_top_values": 0,
+    "sample_weight_decay": 1.0,
+    "cold_decision_overrides": {},
+    "xgb_bags": 3,
+    "oof_folds": 5,
+    "te_smoothing": 20.0,
+    "te_extra_keys": [],
+    "text": {
+      "min_df": 3,
+      "C": 0.5,
+      "max_iter": 2000,
+      "analyzer": "token",
+      "char_min_df": 5,
+      "char_max_features": 60000,
+      "svd_dims": 0,
+      "top_values": 0,
+      "by_group": false,
+      "group_min_rows": 600,
+      "residual": false
+    },
+    "gbdt": {
+      "n_estimators": 400,
+      "learning_rate": 0.03,
+      "num_leaves": 31,
+      "min_child_samples": 40,
+      "subsample": 0.8,
+      "colsample_bytree": 0.8,
+      "reg_lambda": 1.0
+    },
+    "decision_margin": 0.0,
+    "n_bags": 5,
+    "oof_scheme": "random",
+    "text_test": "refit",
+    "calibration": "vector",
+    "margin_mode": "fixed",
+    "calib": {
+      "gap": 0,
+      "min_train_batches": 1,
+      "n_bags": 1,
+      "apply_to_score": false,
+      "margin_lo": -2.0,
+      "margin_hi": 2.0,
+      "margin_step": 0.05
+    },
+    "calib_by": "none",
+    "calib_min_rows": 500,
+    "rank_model": "lambdarank",
+    "rank_weight": 0.5,
+    "rank_weight_cold": null,
+    "cold_decision_margin": null,
+    "rank": {
+      "n_estimators": null,
+      "learning_rate": null,
+      "truncation_level": 100,
+      "query": "batch_cate"
+    }
+  },
+  "summary": {
+    "public": {
+      "total": 0.3443172197937788,
+      "ndcg_part": 0.44485396889868617,
+      "ndcg_strat": 0.4278002682562539,
+      "ndcg_cold": 0.5130687714684151,
+      "dec_score": 0.19351209613641768,
+      "dec_raw": 0.6194244925351692,
+      "auc_sa": 0.7913637983755697,
+      "auc_sa_cold": 0.8847167083554588
+    },
+    "hidden": {
+      "total": 0.31684250978277395,
+      "ndcg_part": 0.42512920012702526,
+      "ndcg_strat": 0.40653429856527473,
+      "ndcg_cold": 0.4995088063740273,
+      "dec_score": 0.15441247426639718,
+      "dec_raw": 0.6013569316940319,
+      "auc_sa": 0.7766356774097523,
+      "auc_sa_cold": 0.8781670171328495
+    },
+    "combined_total": 0.32508492278607537,
+    "combined_by_seed": {
+      "1": 0.3191704958047587,
+      "2": 0.3240206431804821,
+      "3": 0.3248472360999118,
+      "4": 0.327596032609679,
+      "5": 0.32979020623554556
+    },
+    "combined_seed_std": 0.004019172720941603
+  },
+  "results": [
+    {
+      "total": 0.3225887192293525,
+      "ndcg_part": 0.4298132310948879,
+      "ndcg_strat": 0.39700435310599813,
+      "ndcg_cold": 0.5610487430504467,
+      "dec_score": 0.16175195143104945,
+      "dec_raw": 0.6200117947709848,
+      "avg_loss": 1.2339104867690298,
+      "floor_loss": 1.355766089513231,
+      "best_loss": 0.6024175106174453,
+      "allow_rate": 0.5988239137536753,
+      "n": 3061,
+      "n_cold": 745,
+      "auc_sa": 0.7849582281700613,
+      "auc_sa_warm": 0.7402045887799564,
+      "auc_sa_cold": 0.8716748054496399,
+      "dec_sub_cold": 0.12222222222222219,
+      "avg_loss_cold": 0.6375838926174496,
+      "allow_rate_cold": 0.42416107382550333,
+      "dec_sub_warm": 0.16699410609037318,
+      "avg_loss_warm": 1.4257340241796201,
+      "allow_rate_warm": 0.6550086355785838,
+      "per_group": {
+        "Women Apparel": {
+          "n": 989,
+          "adj": 0.7228380717839742
+        },
+        "Sports & Outdoor": {
+          "n": 75,
+          "adj": 0.7542432849917555
+        },
+        "Home & Living": {
+          "n": 312,
+          "adj": 0.26338808655333046
+        },
+        "Beauty & Health": {
+          "n": 287,
+          "adj": 0.2118831878254206
+        },
+        "Jewelry & Watches": {
+          "n": 255,
+          "adj": 0.4955938247168101
+        },
+        "Apparel Accessories": {
+          "n": 164,
+          "adj": 0.27280883473847106
+        },
+        "Kids": {
+          "n": 118,
+          "adj": 0.7115223665817323
+        },
+        "Toys & Games": {
+          "n": 236,
+          "adj": 0.13466713941345415
+        },
+        "Shoes": {
+          "n": 83,
+          "adj": 0.621763613094142
+        },
+        "Cell Phones & Accessories": {
+          "n": 132,
+          "adj": 0.28135202856328734
+        },
+        "Bags & Luggage": {
+          "n": 164,
+          "adj": 0.10885280588759315
+        },
+        "Men": {
+          "n": 36,
+          "adj": 0.7080801770154708
+        },
+        "Home Textile": {
+          "n": 50,
+          "adj": 0.14825830532070045
+        },
+        "Office & School Supplies": {
+          "n": 61,
+          "adj": 0.15463602851978994
+        },
+        "Underwear & Sleepwear": {
+          "n": 33,
+          "adj": 0.09459985744669697
+        },
+        "Baby": {
+          "n": 25,
+          "adj": 0.2720738236384326
+        },
+        "ALL": {
+          "n": 28,
+          "adj": 0.28615670490679895
+        },
+        "其他": {
+          "n": 13,
+          "adj": 0.9033602149101057
+        }
+      },
+      "seed": 1,
+      "scenario": "public",
+      "val_batch": "B04",
+      "n_train": 12618,
+      "seconds": 139.1,
+      "run_info": {
+        "margin": 0.0,
+        "calibration": {
+          "T": 1.3783698699922504,
+          "b": [
+            -0.22564531297223192,
+            -0.40729925854358595,
+            -0.24615519387911658,
+            -0.26488227643649187,
+            0.0
+          ],
+          "nll_before": 1.1523234276575178,
+          "nll_after": 1.1248629578285139
+        },
+        "nested_batches": [
+          "B02",
+          "B03"
+        ],
+        "margin_stats": null,
+        "warm_decision": {
+          "n_warm": null,
+          "calibration": null,
+          "margin": null,
+          "applied": false,
+          "n_applied": 0,
+          "min_gap": 2,
+          "max_gap": 1
+        }
+      }
+    },
+    {
+      "total": 0.37550584641994017,
+      "ndcg_part": 0.46642696289427266,
+      "ndcg_strat": 0.4655234136717819,
+      "ndcg_cold": 0.47004115978423544,
+      "dec_score": 0.2391241717084415,
+      "dec_raw": 0.6250709823963657,
+      "avg_loss": 1.2031937051608423,
+      "floor_loss": 1.3952788706317982,
+      "best_loss": 0.5919925943068735,
+      "allow_rate": 0.6042582735477898,
+      "n": 4321,
+      "n_cold": 1020,
+      "auc_sa": 0.7974168721553959,
+      "auc_sa_warm": 0.7590349086455038,
+      "auc_sa_cold": 0.8953110656027117,
+      "dec_sub_cold": 0.10922330097087367,
+      "avg_loss_cold": 0.6794117647058824,
+      "allow_rate_cold": 0.39019607843137255,
+      "dec_sub_warm": 0.2566198103955541,
+      "avg_loss_warm": 1.3650408966979704,
+      "allow_rate_warm": 0.6704029082096334,
+      "per_group": {
+        "Women Apparel": {
+          "n": 1473,
+          "adj": 0.5897000093124546
+        },
+        "Toys & Games": {
+          "n": 197,
+          "adj": 0.32809343697537374
+        },
+        "Home & Living": {
+          "n": 498,
+          "adj": 0.26672073994029705
+        },
+        "Beauty & Health": {
+          "n": 311,
+          "adj": 0.35024696100574615
+        },
+        "Apparel Accessories": {
+          "n": 285,
+          "adj": 0.308057498890379
+        },
+        "Bags & Luggage": {
+          "n": 134,
+          "adj": 0.12067241476199157
+        },
+        "Cell Phones & Accessories": {
+          "n": 226,
+          "adj": 0.2439192595004493
+        },
+        "Jewelry & Watches": {
+          "n": 434,
+          "adj": 0.4238207013345373
+        },
+        "Office & School Supplies": {
+          "n": 85,
+          "adj": 0.5595627860534672
+        },
+        "Home Textile": {
+          "n": 121,
+          "adj": 0.38386890564570825
+        },
+        "Underwear & Sleepwear": {
+          "n": 72,
+          "adj": 0.7136999287263159
+        },
+        "Baby": {
+          "n": 36,
+          "adj": 0.415288159476806
+        },
+        "Kids": {
+          "n": 163,
+          "adj": 0.432256939023475
+        },
+        "Men": {
+          "n": 56,
+          "adj": 0.6162844196431466
+        },
+        "ALL": {
+          "n": 44,
+          "adj": 0.7123534921568931
+        },
+        "Sports & Outdoor": {
+          "n": 87,
+          "adj": 0.638305862333618
+        },
+        "Shoes": {
+          "n": 70,
+          "adj": 0.5116543597997691
+        },
+        "其他": {
+          "n": 29,
+          "adj": 0.7649155715116476
+        }
+      },
+      "seed": 1,
+      "scenario": "public",
+      "val_batch": "B05",
+      "n_train": 15679,
+      "seconds": 171.1,
+      "run_info": {
+        "margin": 0.0,
+        "calibration": {
+          "T": 1.3208288163178248,
+          "b": [
+            -0.1881442139515185,
+            -0.29432984330416156,
+            -0.22958617588987498,
+            -0.2063810517375783,
+            0.0
+          ],
+          "nll_before": 1.1423960577690906,
+          "nll_after": 1.121796946501761
+        },
+        "nested_batches": [
+          "B02",
+          "B03",
+          "B04"
+        ],
+        "margin_stats": null,
+        "warm_decision": {
+          "n_warm": null,
+          "calibration": null,
+          "margin": null,
+          "applied": false,
+          "n_applied": 0,
+          "min_gap": 2,
+          "max_gap": 1
+        }
+      }
+    },
+    {
+      "total": 0.2667390963191494,
+      "ndcg_part": 0.39570710907195605,
+      "ndcg_strat": 0.36748882373993513,
+      "ndcg_cold": 0.5085802504000397,
+      "dec_score": 0.07328707718993938,
+      "dec_raw": 0.5799095734224494,
+      "avg_loss": 1.3005553740607645,
+      "floor_loss": 1.355766089513231,
+      "best_loss": 0.6024175106174453,
+      "allow_rate": 0.5867363606664489,
+      "n": 3061,
+      "n_cold": 1025,
+      "auc_sa": 0.765843621399177,
+      "auc_sa_warm": 0.6953126468185991,
+      "auc_sa_cold": 0.8623848484848485,
+      "dec_sub_cold": 0.13272311212814655,
+      "avg_loss_cold": 0.7307317073170732,
+      "allow_rate_cold": 0.4370731707317073,
+      "dec_sub_warm": 0.05939004815409316,
+      "avg_loss_warm": 1.587426326129666,
+      "allow_rate_warm": 0.6620825147347741,
+      "per_group": {
+        "Women Apparel": {
+          "n": 989,
+          "adj": 0.698466820011398
+        },
+        "Sports & Outdoor": {
+          "n": 75,
+          "adj": 0.783624920302301
+        },
+        "Home & Living": {
+          "n": 312,
+          "adj": 0.2997184035451412
+        },
+        "Beauty & Health": {
+          "n": 287,
+          "adj": 0.24012015938085812
+        },
+        "Jewelry & Watches": {
+          "n": 255,
+          "adj": 0.42437014249176563
+        },
+        "Apparel Accessories": {
+          "n": 164,
+          "adj": 0.15726359435252796
+        },
+        "Kids": {
+          "n": 118,
+          "adj": 0.6607274792611165
+        },
+        "Toys & Games": {
+          "n": 236,
+          "adj": 0.10068570674529204
+        },
+        "Shoes": {
+          "n": 83,
+          "adj": 0.6933511123751237
+        },
+        "Cell Phones & Accessories": {
+          "n": 132,
+          "adj": 0.1722932298607603
+        },
+        "Bags & Luggage": {
+          "n": 164,
+          "adj": 0.029444954567246797
+        },
+        "Men": {
+          "n": 36,
+          "adj": 0.5481909305563001
+        },
+        "Home Textile": {
+          "n": 50,
+          "adj": 0.06205652359937518
+        },
+        "Office & School Supplies": {
+          "n": 61,
+          "adj": 0.1703711640745052
+        },
+        "Underwear & Sleepwear": {
+          "n": 33,
+          "adj": 0.07832623389144155
+        },
+        "Baby": {
+          "n": 25,
+          "adj": 0.3585737070472181
+        },
+        "ALL": {
+          "n": 28,
+          "adj": 0.25169579716602913
+        },
+        "其他": {
+          "n": 13,
+          "adj": 0.8855179480904314
+        }
+      },
+      "seed": 1,
+      "scenario": "hidden",
+      "val_batch": "B04",
+      "n_train": 9034,
+      "seconds": 135.5,
+      "run_info": {
+        "margin": 0.0,
+        "calibration": {
+          "T": 1.460270320312639,
+          "b": [
+            -0.2572796439966592,
+            -0.3956908850492727,
+            -0.15317302667660707,
+            -0.14784650829669876,
+            0.0
+          ],
+          "nll_before": 1.1747260167748292,
+          "nll_after": 1.140166360689196
+        },
+        "nested_batches": [
+          "B02"
+        ],
+        "margin_stats": null,
+        "warm_decision": {
+          "n_warm": 2036,
+          "calibration": {
+            "T": 1.5032002857325792,
+            "b": [
+              -0.34789059695749314,
+              -0.388083823976259,
+              -0.14868505506091542,
+              -0.1265090488745902,
+              0.0
+            ],
+            "nll_before": 1.1835427725728347,
+            "nll_after": 1.1447115081248762
+          },
+          "margin": 0.0,
+          "applied": true,
+          "n_applied": 2036,
+          "min_gap": 2,
+          "max_gap": 2
+        }
+      }
+    },
+    {
+      "total": 0.34599322070189287,
+      "ndcg_part": 0.42799503940087874,
+      "ndcg_strat": 0.40912816701421373,
+      "ndcg_cold": 0.5034625289475385,
+      "dec_score": 0.222990492653414,
+      "dec_raw": 0.6171209540034072,
+      "avg_loss": 1.2161536681323768,
+      "floor_loss": 1.3952788706317982,
+      "best_loss": 0.5919925943068735,
+      "allow_rate": 0.6079611201110854,
+      "n": 4321,
+      "n_cold": 1241,
+      "auc_sa": 0.7878516733183785,
+      "auc_sa_warm": 0.7340494814523547,
+      "auc_sa_cold": 0.8927685880948779,
+      "dec_sub_cold": 0.14829659318637253,
+      "avg_loss_cold": 0.6792908944399678,
+      "allow_rate_cold": 0.41498791297340853,
+      "dec_sub_warm": 0.23553162853297444,
+      "avg_loss_warm": 1.4324675324675324,
+      "allow_rate_warm": 0.6857142857142857,
+      "per_group": {
+        "Women Apparel": {
+          "n": 1473,
+          "adj": 0.6001932725088246
+        },
+        "Toys & Games": {
+          "n": 197,
+          "adj": 0.16423087358226465
+        },
+        "Home & Living": {
+          "n": 498,
+          "adj": 0.27542625534185067
+        },
+        "Beauty & Health": {
+          "n": 311,
+          "adj": 0.32804490115490603
+        },
+        "Apparel Accessories": {
+          "n": 285,
+          "adj": 0.1856895105852474
+        },
+        "Bags & Luggage": {
+          "n": 134,
+          "adj": 0.16842181235302772
+        },
+        "Cell Phones & Accessories": {
+          "n": 226,
+          "adj": 0.1539804420448984
+        },
+        "Jewelry & Watches": {
+          "n": 434,
+          "adj": 0.3690204332391573
+        },
+        "Office & School Supplies": {
+          "n": 85,
+          "adj": 0.48749124950839967
+        },
+        "Home Textile": {
+          "n": 121,
+          "adj": 0.2861993136769056
+        },
+        "Underwear & Sleepwear": {
+          "n": 72,
+          "adj": 0.5475675723335579
+        },
+        "Baby": {
+          "n": 36,
+          "adj": 0.37739851074807546
+        },
+        "Kids": {
+          "n": 163,
+          "adj": 0.36744067988227846
+        },
+        "Men": {
+          "n": 56,
+          "adj": 0.5606158508658696
+        },
+        "ALL": {
+          "n": 44,
+          "adj": 0.5865720095149867
+        },
+        "Sports & Outdoor": {
+          "n": 87,
+          "adj": 0.748002574120741
+        },
+        "Shoes": {
+          "n": 70,
+          "adj": 0.42874522077332444
+        },
+        "其他": {
+          "n": 29,
+          "adj": 0.7292665240215322
+        }
+      },
+      "seed": 1,
+      "scenario": "hidden",
+      "val_batch": "B05",
+      "n_train": 12618,
+      "seconds": 206.8,
+      "run_info": {
+        "margin": 0.0,
+        "calibration": {
+          "T": 1.3783698699922504,
+          "b": [
+            -0.22564531297223192,
+            -0.40729925854358595,
+            -0.24615519387911658,
+            -0.26488227643649187,
+            0.0
+          ],
+          "nll_before": 1.1523234276575178,
+          "nll_after": 1.1248629578285139
+        },
+        "nested_batches": [
+          "B02",
+          "B03"
+        ],
+        "margin_stats": null,
+        "warm_decision": {
+          "n_warm": 3080,
+          "calibration": {
+            "T": 1.4035806984246182,
+            "b": [
+              -0.2878137442260334,
+              -0.4107143052434971,
+              -0.23958992098092516,
+              -0.24134073908074122,
+              0.0
+            ],
+            "nll_before": 1.1582165235155746,
+            "nll_after": 1.1292309106889047
+          },
+          "margin": 0.0,
+          "applied": true,
+          "n_applied": 3080,
+          "min_gap": 2,
+          "max_gap": 2
+        }
+      }
+    },
+    {
+      "total": 0.3121538840046835,
+      "ndcg_part": 0.42398587490228407,
+      "ndcg_strat": 0.3912392031742154,
+      "ndcg_cold": 0.5549725618145588,
+      "dec_score": 0.14440589765828274,
+      "dec_raw": 0.6121486141144092,
+      "avg_loss": 1.2469781117281935,
+      "floor_loss": 1.355766089513231,
+      "best_loss": 0.6024175106174453,
+      "allow_rate": 0.5968637700098007,
+      "n": 3061,
+      "n_cold": 745,
+      "auc_sa": 0.7855226859188825,
+      "auc_sa_warm": 0.7401138117283951,
+      "auc_sa_cold": 0.8752759381898455,
+      "dec_sub_cold": 0.14814814814814797,
+      "avg_loss_cold": 0.6281879194630873,
+      "allow_rate_cold": 0.4214765100671141,
+      "dec_sub_warm": 0.14390962671905688,
+      "avg_loss_warm": 1.4460276338514682,
+      "allow_rate_warm": 0.6532815198618307,
+      "per_group": {
+        "Women Apparel": {
+          "n": 989,
+          "adj": 0.6886043557102122
+        },
+        "Sports & Outdoor": {
+          "n": 75,
+          "adj": 0.7583951407995629
+        },
+        "Home & Living": {
+          "n": 312,
+          "adj": 0.29547013456554866
+        },
+        "Beauty & Health": {
+          "n": 287,
+          "adj": 0.23384821034652759
+        },
+        "Jewelry & Watches": {
+          "n": 255,
+          "adj": 0.5177865345601349
+        },
+        "Apparel Accessories": {
+          "n": 164,
+          "adj": 0.3333646658842426
+        },
+        "Kids": {
+          "n": 118,
+          "adj": 0.4511113833860571
+        },
+        "Toys & Games": {
+          "n": 236,
+          "adj": 0.10011732229957264
+        },
+        "Shoes": {
+          "n": 83,
+          "adj": 0.7640404144469571
+        },
+        "Cell Phones & Accessories": {
+          "n": 132,
+          "adj": 0.2811076680478685
+        },
+        "Bags & Luggage": {
+          "n": 164,
+          "adj": 0.043530902299587414
+        },
+        "Men": {
+          "n": 36,
+          "adj": 0.6898174557611774
+        },
+        "Home Textile": {
+          "n": 50,
+          "adj": 0.16074955515310196
+        },
+        "Office & School Supplies": {
+          "n": 61,
+          "adj": 0.16530829858666585
+        },
+        "Underwear & Sleepwear": {
+          "n": 33,
+          "adj": 0.07135795410628568
+        },
+        "Baby": {
+          "n": 25,
+          "adj": 0.3338951743007817
+        },
+        "ALL": {
+          "n": 28,
+          "adj": 0.2756415329338325
+        },
+        "其他": {
+          "n": 13,
+          "adj": 0.8781589539477607
+        }
+      },
+      "seed": 2,
+      "scenario": "public",
+      "val_batch": "B04",
+      "n_train": 12618,
+      "seconds": 128.8,
+      "run_info": {
+        "margin": 0.0,
+        "calibration": {
+          "T": 1.3862533122301366,
+          "b": [
+            -0.2257056909208837,
+            -0.37961525359306975,
+            -0.23190574973929945,
+            -0.25590832305969763,
+            0.0
+          ],
+          "nll_before": 1.1531345166808538,
+          "nll_after": 1.1252722513208915
+        },
+        "nested_batches": [
+          "B02",
+          "B03"
+        ],
+        "margin_stats": null,
+        "warm_decision": {
+          "n_warm": null,
+          "calibration": null,
+          "margin": null,
+          "applied": false,
+          "n_applied": 0,
+          "min_gap": 2,
+          "max_gap": 1
+        }
+      }
+    },
+    {
+      "total": 0.3776347358514013,
+      "ndcg_part": 0.4665178950063449,
+      "ndcg_strat": 0.46387687088998014,
+      "ndcg_cold": 0.4770819914718038,
+      "dec_score": 0.2443099971189859,
+      "dec_raw": 0.6276263486655309,
+      "avg_loss": 1.199028002777135,
+      "floor_loss": 1.3952788706317982,
+      "best_loss": 0.5919925943068735,
+      "allow_rate": 0.6072668363804675,
+      "n": 4321,
+      "n_cold": 1020,
+      "auc_sa": 0.7975691719283532,
+      "auc_sa_warm": 0.7592589568235174,
+      "auc_sa_cold": 0.8954137804854563,
+      "dec_sub_cold": 0.12378640776699013,
+      "avg_loss_cold": 0.6735294117647059,
+      "allow_rate_cold": 0.38823529411764707,
+      "dec_sub_warm": 0.260542661000327,
+      "avg_loss_warm": 1.3614056346561647,
+      "allow_rate_warm": 0.6749469857618904,
+      "per_group": {
+        "Women Apparel": {
+          "n": 1473,
+          "adj": 0.585114658979923
+        },
+        "Toys & Games": {
+          "n": 197,
+          "adj": 0.35048862331173
+        },
+        "Home & Living": {
+          "n": 498,
+          "adj": 0.26217816203454536
+        },
+        "Beauty & Health": {
+          "n": 311,
+          "adj": 0.35354707023313037
+        },
+        "Apparel Accessories": {
+          "n": 285,
+          "adj": 0.29944733144286517
+        },
+        "Bags & Luggage": {
+          "n": 134,
+          "adj": 0.09350012358666565
+        },
+        "Cell Phones & Accessories": {
+          "n": 226,
+          "adj": 0.26415941223370215
+        },
+        "Jewelry & Watches": {
+          "n": 434,
+          "adj": 0.3981261770624534
+        },
+        "Office & School Supplies": {
+          "n": 85,
+          "adj": 0.5195905706753137
+        },
+        "Home Textile": {
+          "n": 121,
+          "adj": 0.39924561489482135
+        },
+        "Underwear & Sleepwear": {
+          "n": 72,
+          "adj": 0.733249666359803
+        },
+        "Baby": {
+          "n": 36,
+          "adj": 0.43280394201768957
+        },
+        "Kids": {
+          "n": 163,
+          "adj": 0.4649339048438337
+        },
+        "Men": {
+          "n": 56,
+          "adj": 0.6175974350720193
+        },
+        "ALL": {
+          "n": 44,
+          "adj": 0.6780057430130642
+        },
+        "Sports & Outdoor": {
+          "n": 87,
+          "adj": 0.6569119605339012
+        },
+        "Shoes": {
+          "n": 70,
+          "adj": 0.44934865710059446
+        },
+        "其他": {
+          "n": 29,
+          "adj": 0.7915346226235874
+        }
+      },
+      "seed": 2,
+      "scenario": "public",
+      "val_batch": "B05",
+      "n_train": 15679,
+      "seconds": 153.0,
+      "run_info": {
+        "margin": 0.0,
+        "calibration": {
+          "T": 1.3242457348180539,
+          "b": [
+            -0.19721836194103748,
+            -0.2743632339716117,
+            -0.22849343320909604,
+            -0.2074528255353832,
+            0.0
+          ],
+          "nll_before": 1.1430812964429402,
+          "nll_after": 1.1222471710140047
+        },
+        "nested_batches": [
+          "B02",
+          "B03",
+          "B04"
+        ],
+        "margin_stats": null,
+        "warm_decision": {
+          "n_warm": null,
+          "calibration": null,
+          "margin": null,
+          "applied": false,
+          "n_applied": 0,
+          "min_gap": 2,
+          "max_gap": 1
+        }
+      }
+    },
+    {
+      "total": 0.284859947109032,
+      "ndcg_part": 0.4082733723861143,
+      "ndcg_strat": 0.38417523351587657,
+      "ndcg_cold": 0.5046659278670651,
+      "dec_score": 0.09973980919340858,
+      "dec_raw": 0.5919009239237272,
+      "avg_loss": 1.28062724599804,
+      "floor_loss": 1.355766089513231,
+      "best_loss": 0.6024175106174453,
+      "allow_rate": 0.587063051290428,
+      "n": 3061,
+      "n_cold": 1025,
+      "auc_sa": 0.7663079702347179,
+      "auc_sa_warm": 0.6954846730417561,
+      "auc_sa_cold": 0.8649696969696969,
+      "dec_sub_cold": 0.14645308924485137,
+      "avg_loss_cold": 0.7248780487804878,
+      "allow_rate_cold": 0.4419512195121951,
+      "dec_sub_warm": 0.08881754949170681,
+      "avg_loss_warm": 1.5604125736738703,
+      "allow_rate_warm": 0.6601178781925344,
+      "per_group": {
+        "Women Apparel": {
+          "n": 989,
+          "adj": 0.6996639620933951
+        },
+        "Sports & Outdoor": {
+          "n": 75,
+          "adj": 0.8230043252316135
+        },
+        "Home & Living": {
+          "n": 312,
+          "adj": 0.2384357397753416
+        },
+        "Beauty & Health": {
+          "n": 287,
+          "adj": 0.2458444621500277
+        },
+        "Jewelry & Watches": {
+          "n": 255,
+          "adj": 0.43550638415779414
+        },
+        "Apparel Accessories": {
+          "n": 164,
+          "adj": 0.32681536110449816
+        },
+        "Kids": {
+          "n": 118,
+          "adj": 0.6422613866327987
+        },
+        "Toys & Games": {
+          "n": 236,
+          "adj": 0.014464542723053317
+        },
+        "Shoes": {
+          "n": 83,
+          "adj": 0.7309034600133151
+        },
+        "Cell Phones & Accessories": {
+          "n": 132,
+          "adj": 0.12574102634970385
+        },
+        "Bags & Luggage": {
+          "n": 164,
+          "adj": 0.03903907748015047
+        },
+        "Men": {
+          "n": 36,
+          "adj": 0.5326535595621905
+        },
+        "Home Textile": {
+          "n": 50,
+          "adj": 0.04236110667961538
+        },
+        "Office & School Supplies": {
+          "n": 61,
+          "adj": 0.19866323217901619
+        },
+        "Underwear & Sleepwear": {
+          "n": 33,
+          "adj": 0.057401030601660935
+        },
+        "Baby": {
+          "n": 25,
+          "adj": 0.746756096252267
+        },
+        "ALL": {
+          "n": 28,
+          "adj": 0.1301215022089046
+        },
+        "其他": {
+          "n": 13,
+          "adj": 0.8855179480904314
+        }
+      },
+      "seed": 2,
+      "scenario": "hidden",
+      "val_batch": "B04",
+      "n_train": 9034,
+      "seconds": 127.2,
+      "run_info": {
+        "margin": 0.0,
+        "calibration": {
+          "T": 1.4725234473013666,
+          "b": [
+            -0.26746659425382047,
+            -0.33716286583539967,
+            -0.1361349308266491,
+            -0.1285425629645402,
+            0.0
+          ],
+          "nll_before": 1.1765926783887735,
+          "nll_after": 1.1411970477231086
+        },
+        "nested_batches": [
+          "B02"
+        ],
+        "margin_stats": null,
+        "warm_decision": {
+          "n_warm": 2036,
+          "calibration": {
+            "T": 1.5003697971184256,
+            "b": [
+              -0.34778533457976873,
+              -0.35691393595667376,
+              -0.11686023453282855,
+              -0.12407384107440218,
+              0.0
+            ],
+            "nll_before": 1.1829512125276822,
+            "nll_after": 1.1451334020953952
+          },
+          "margin": 0.0,
+          "applied": true,
+          "n_applied": 2036,
+          "min_gap": 2,
+          "max_gap": 2
+        }
+      }
+    },
+    {
+      "total": 0.34528962489688064,
+      "ndcg_part": 0.4341209488221802,
+      "ndcg_strat": 0.42159034259776373,
+      "ndcg_cold": 0.4842433737198459,
+      "dec_score": 0.21204263900893122,
+      "dec_raw": 0.6117262918796139,
+      "avg_loss": 1.2249479287202036,
+      "floor_loss": 1.3952788706317982,
+      "best_loss": 0.5919925943068735,
+      "allow_rate": 0.60310113399676,
+      "n": 4321,
+      "n_cold": 1241,
+      "auc_sa": 0.7884027356440843,
+      "auc_sa_warm": 0.7345445066249113,
+      "auc_sa_cold": 0.8924176710878008,
+      "dec_sub_cold": 0.16032064128256496,
+      "avg_loss_cold": 0.6744560838033844,
+      "allow_rate_cold": 0.41337630942788073,
+      "dec_sub_warm": 0.22072678331090181,
+      "avg_loss_warm": 1.4467532467532467,
+      "allow_rate_warm": 0.6795454545454546,
+      "per_group": {
+        "Women Apparel": {
+          "n": 1473,
+          "adj": 0.5866743534439303
+        },
+        "Toys & Games": {
+          "n": 197,
+          "adj": 0.2390440554357964
+        },
+        "Home & Living": {
+          "n": 498,
+          "adj": 0.25616090126275753
+        },
+        "Beauty & Health": {
+          "n": 311,
+          "adj": 0.34192817256115765
+        },
+        "Apparel Accessories": {
+          "n": 285,
+          "adj": 0.1977078639895763
+        },
+        "Bags & Luggage": {
+          "n": 134,
+          "adj": 0.18645413328949847
+        },
+        "Cell Phones & Accessories": {
+          "n": 226,
+          "adj": 0.17355146301224833
+        },
+        "Jewelry & Watches": {
+          "n": 434,
+          "adj": 0.3544036546117011
+        },
+        "Office & School Supplies": {
+          "n": 85,
+          "adj": 0.41162171753001947
+        },
+        "Home Textile": {
+          "n": 121,
+          "adj": 0.2812461972417204
+        },
+        "Underwear & Sleepwear": {
+          "n": 72,
+          "adj": 0.6190347896732467
+        },
+        "Baby": {
+          "n": 36,
+          "adj": 0.3730810349224914
+        },
+        "Kids": {
+          "n": 163,
+          "adj": 0.38915915798417267
+        },
+        "Men": {
+          "n": 56,
+          "adj": 0.6577365779030362
+        },
+        "ALL": {
+          "n": 44,
+          "adj": 0.6179559157877847
+        },
+        "Sports & Outdoor": {
+          "n": 87,
+          "adj": 0.729005060925111
+        },
+        "Shoes": {
+          "n": 70,
+          "adj": 0.4636701716621452
+        },
+        "其他": {
+          "n": 29,
+          "adj": 0.7101909455233529
+        }
+      },
+      "seed": 2,
+      "scenario": "hidden",
+      "val_batch": "B05",
+      "n_train": 12618,
+      "seconds": 198.4,
+      "run_info": {
+        "margin": 0.0,
+        "calibration": {
+          "T": 1.3862533122301366,
+          "b": [
+            -0.2257056909208837,
+            -0.37961525359306975,
+            -0.23190574973929945,
+            -0.25590832305969763,
+            0.0
+          ],
+          "nll_before": 1.1531345166808538,
+          "nll_after": 1.1252722513208915
+        },
+        "nested_batches": [
+          "B02",
+          "B03"
+        ],
+        "margin_stats": null,
+        "warm_decision": {
+          "n_warm": 3080,
+          "calibration": {
+            "T": 1.3980782145910176,
+            "b": [
+              -0.2807866022991794,
+              -0.3894018866410226,
+              -0.21452335062246197,
+              -0.23820964188682597,
+              0.0
+            ],
+            "nll_before": 1.1563138007838054,
+            "nll_after": 1.1282951505966397
+          },
+          "margin": 0.0,
+          "applied": true,
+          "n_applied": 3080,
+          "min_gap": 2,
+          "max_gap": 2
+        }
+      }
+    },
+    {
+      "total": 0.3096785171176798,
+      "ndcg_part": 0.4221730705936466,
+      "ndcg_strat": 0.3983056641886496,
+      "ndcg_cold": 0.5176426962136347,
+      "dec_score": 0.1409366869037295,
+      "dec_raw": 0.6105759779830942,
+      "avg_loss": 1.2495916367200262,
+      "floor_loss": 1.355766089513231,
+      "best_loss": 0.6024175106174453,
+      "allow_rate": 0.5896765762822607,
+      "n": 3061,
+      "n_cold": 745,
+      "auc_sa": 0.78589638238344,
+      "auc_sa_warm": 0.7407804557007989,
+      "auc_sa_cold": 0.8743394206970366,
+      "dec_sub_cold": 0.14814814814814797,
+      "avg_loss_cold": 0.6281879194630873,
+      "allow_rate_cold": 0.4214765100671141,
+      "dec_sub_warm": 0.1399803536345776,
+      "avg_loss_warm": 1.4494818652849741,
+      "allow_rate_warm": 0.6437823834196891,
+      "per_group": {
+        "Women Apparel": {
+          "n": 989,
+          "adj": 0.6909971031410712
+        },
+        "Sports & Outdoor": {
+          "n": 75,
+          "adj": 0.7599985336509562
+        },
+        "Home & Living": {
+          "n": 312,
+          "adj": 0.2999506990755363
+        },
+        "Beauty & Health": {
+          "n": 287,
+          "adj": 0.2727612021434268
+        },
+        "Jewelry & Watches": {
+          "n": 255,
+          "adj": 0.5089337689427884
+        },
+        "Apparel Accessories": {
+          "n": 164,
+          "adj": 0.26807694359990714
+        },
+        "Kids": {
+          "n": 118,
+          "adj": 0.5533890114532559
+        },
+        "Toys & Games": {
+          "n": 236,
+          "adj": 0.08488472294213378
+        },
+        "Shoes": {
+          "n": 83,
+          "adj": 0.6310029784410495
+        },
+        "Cell Phones & Accessories": {
+          "n": 132,
+          "adj": 0.3745547351777635
+        },
+        "Bags & Luggage": {
+          "n": 164,
+          "adj": 0.09861852040875958
+        },
+        "Men": {
+          "n": 36,
+          "adj": 0.707974235791253
+        },
+        "Home Textile": {
+          "n": 50,
+          "adj": 0.2068440651599633
+        },
+        "Office & School Supplies": {
+          "n": 61,
+          "adj": 0.2234443164106772
+        },
+        "Underwear & Sleepwear": {
+          "n": 33,
+          "adj": 0.028715178413823834
+        },
+        "Baby": {
+          "n": 25,
+          "adj": 0.3071277149255237
+        },
+        "ALL": {
+          "n": 28,
+          "adj": 0.2561672736405164
+        },
+        "其他": {
+          "n": 13,
+          "adj": 0.896060952077287
+        }
+      },
+      "seed": 3,
+      "scenario": "public",
+      "val_batch": "B04",
+      "n_train": 12618,
+      "seconds": 139.6,
+      "run_info": {
+        "margin": 0.0,
+        "calibration": {
+          "T": 1.392311592975588,
+          "b": [
+            -0.2476907515854268,
+            -0.41794388222834056,
+            -0.22853394161462284,
+            -0.23451234031346643,
+            0.0
+          ],
+          "nll_before": 1.154322745098664,
+          "nll_after": 1.1264039991514538
+        },
+        "nested_batches": [
+          "B02",
+          "B03"
+        ],
+        "margin_stats": null,
+        "warm_decision": {
+          "n_warm": null,
+          "calibration": null,
+          "margin": null,
+          "applied": false,
+          "n_applied": 0,
+          "min_gap": 2,
+          "max_gap": 1
+        }
+      }
+    },
+    {
+      "total": 0.37381982807226677,
+      "ndcg_part": 0.46284866188362517,
+      "ndcg_strat": 0.45682192190709103,
+      "ndcg_cold": 0.48695562178976165,
+      "dec_score": 0.24027657735522917,
+      "dec_raw": 0.6256388415672913,
+      "avg_loss": 1.2022679935200185,
+      "floor_loss": 1.3952788706317982,
+      "best_loss": 0.5919925943068735,
+      "allow_rate": 0.5980097199722286,
+      "n": 4321,
+      "n_cold": 1020,
+      "auc_sa": 0.7966716082917873,
+      "auc_sa_warm": 0.7578324997448198,
+      "auc_sa_cold": 0.8948135403894177,
+      "dec_sub_cold": 0.1165048543689319,
+      "avg_loss_cold": 0.6764705882352942,
+      "allow_rate_cold": 0.3872549019607843,
+      "dec_sub_warm": 0.25694671461261853,
+      "avg_loss_warm": 1.3647379581944865,
+      "allow_rate_warm": 0.6631323841260224,
+      "per_group": {
+        "Women Apparel": {
+          "n": 1473,
+          "adj": 0.5964145185476294
+        },
+        "Toys & Games": {
+          "n": 197,
+          "adj": 0.3107862236934859
+        },
+        "Home & Living": {
+          "n": 498,
+          "adj": 0.24019031813263947
+        },
+        "Beauty & Health": {
+          "n": 311,
+          "adj": 0.3422245814070228
+        },
+        "Apparel Accessories": {
+          "n": 285,
+          "adj": 0.2817247478108153
+        },
+        "Bags & Luggage": {
+          "n": 134,
+          "adj": 0.08325317377286828
+        },
+        "Cell Phones & Accessories": {
+          "n": 226,
+          "adj": 0.22650854607866877
+        },
+        "Jewelry & Watches": {
+          "n": 434,
+          "adj": 0.4195428234370762
+        },
+        "Office & School Supplies": {
+          "n": 85,
+          "adj": 0.5695044594336456
+        },
+        "Home Textile": {
+          "n": 121,
+          "adj": 0.42590252765004954
+        },
+        "Underwear & Sleepwear": {
+          "n": 72,
+          "adj": 0.7461990963572825
+        },
+        "Baby": {
+          "n": 36,
+          "adj": 0.4626306696855359
+        },
+        "Kids": {
+          "n": 163,
+          "adj": 0.41868638252534585
+        },
+        "Men": {
+          "n": 56,
+          "adj": 0.61326008101666
+        },
+        "ALL": {
+          "n": 44,
+          "adj": 0.7054301988893539
+        },
+        "Sports & Outdoor": {
+          "n": 87,
+          "adj": 0.6555728586972431
+        },
+        "Shoes": {
+          "n": 70,
+          "adj": 0.3783534762528411
+        },
+        "其他": {
+          "n": 29,
+          "adj": 0.7466099109394736
+        }
+      },
+      "seed": 3,
+      "scenario": "public",
+      "val_batch": "B05",
+      "n_train": 15679,
+      "seconds": 158.9,
+      "run_info": {
+        "margin": 0.0,
+        "calibration": {
+          "T": 1.3325734856479083,
+          "b": [
+            -0.21773142469199988,
+            -0.3038683874217061,
+            -0.22289620687676237,
+            -0.19066572019021688,
+            0.0
+          ],
+          "nll_before": 1.144980937381239,
+          "nll_after": 1.1240756822647378
+        },
+        "nested_batches": [
+          "B02",
+          "B03",
+          "B04"
+        ],
+        "margin_stats": null,
+        "warm_decision": {
+          "n_warm": null,
+          "calibration": null,
+          "margin": null,
+          "applied": false,
+          "n_applied": 0,
+          "min_gap": 2,
+          "max_gap": 1
+        }
+      }
+    },
+    {
+      "total": 0.28721283214862,
+      "ndcg_part": 0.41768776448013706,
+      "ndcg_strat": 0.39846851380271175,
+      "ndcg_cold": 0.4945647671898382,
+      "dec_score": 0.09150043365134433,
+      "dec_raw": 0.5881659131118537,
+      "avg_loss": 1.2868343678536427,
+      "floor_loss": 1.355766089513231,
+      "best_loss": 0.6024175106174453,
+      "allow_rate": 0.5808559294348252,
+      "n": 3061,
+      "n_cold": 1025,
+      "auc_sa": 0.766318405040011,
+      "auc_sa_warm": 0.6956111629117245,
+      "auc_sa_cold": 0.8641818181818182,
+      "dec_sub_cold": 0.1670480549199086,
+      "avg_loss_cold": 0.7160975609756097,
+      "allow_rate_cold": 0.4380487804878049,
+      "dec_sub_warm": 0.07383627608346705,
+      "avg_loss_warm": 1.5741650294695482,
+      "allow_rate_warm": 0.6527504911591355,
+      "per_group": {
+        "Women Apparel": {
+          "n": 989,
+          "adj": 0.7038176588908626
+        },
+        "Sports & Outdoor": {
+          "n": 75,
+          "adj": 0.785786786549519
+        },
+        "Home & Living": {
+          "n": 312,
+          "adj": 0.3313025605678998
+        },
+        "Beauty & Health": {
+          "n": 287,
+          "adj": 0.25246777630015904
+        },
+        "Jewelry & Watches": {
+          "n": 255,
+          "adj": 0.43646030198049335
+        },
+        "Apparel Accessories": {
+          "n": 164,
+          "adj": 0.28906042768550955
+        },
+        "Kids": {
+          "n": 118,
+          "adj": 0.6700877444861838
+        },
+        "Toys & Games": {
+          "n": 236,
+          "adj": 0.09112409931101223
+        },
+        "Shoes": {
+          "n": 83,
+          "adj": 0.6607164215818829
+        },
+        "Cell Phones & Accessories": {
+          "n": 132,
+          "adj": 0.2022971615104095
+        },
+        "Bags & Luggage": {
+          "n": 164,
+          "adj": 0.07617769188835301
+        },
+        "Men": {
+          "n": 36,
+          "adj": 0.5382601573048046
+        },
+        "Home Textile": {
+          "n": 50,
+          "adj": 0.10471621942451338
+        },
+        "Office & School Supplies": {
+          "n": 61,
+          "adj": 0.1822539453575398
+        },
+        "Underwear & Sleepwear": {
+          "n": 33,
+          "adj": 0.10567697155104666
+        },
+        "Baby": {
+          "n": 25,
+          "adj": 0.7434355145447559
+        },
+        "ALL": {
+          "n": 28,
+          "adj": 0.1132738614234354
+        },
+        "其他": {
+          "n": 13,
+          "adj": 0.8855179480904314
+        }
+      },
+      "seed": 3,
+      "scenario": "hidden",
+      "val_batch": "B04",
+      "n_train": 9034,
+      "seconds": 141.1,
+      "run_info": {
+        "margin": 0.0,
+        "calibration": {
+          "T": 1.4901458887082693,
+          "b": [
+            -0.2665466336687661,
+            -0.378663490213756,
+            -0.10902655498903267,
+            -0.09375807322443835,
+            0.0
+          ],
+          "nll_before": 1.17810725073632,
+          "nll_after": 1.140197949237625
+        },
+        "nested_batches": [
+          "B02"
+        ],
+        "margin_stats": null,
+        "warm_decision": {
+          "n_warm": 2036,
+          "calibration": {
+            "T": 1.4955019423519818,
+            "b": [
+              -0.2933277578462785,
+              -0.3638653342438602,
+              -0.08928071528484154,
+              -0.10245797451898517,
+              0.0
+            ],
+            "nll_before": 1.1812912075309805,
+            "nll_after": 1.1430867380360907
+          },
+          "margin": 0.0,
+          "applied": true,
+          "n_applied": 2036,
+          "min_gap": 2,
+          "max_gap": 2
+        }
+      }
+    },
+    {
+      "total": 0.3479942659125795,
+      "ndcg_part": 0.43363492604559856,
+      "ndcg_strat": 0.41892990328676366,
+      "ndcg_cold": 0.492455017080938,
+      "dec_score": 0.21953327571305098,
+      "dec_raw": 0.6154173764906303,
+      "avg_loss": 1.2189308030548485,
+      "floor_loss": 1.3952788706317982,
+      "best_loss": 0.5919925943068735,
+      "allow_rate": 0.5970840083314047,
+      "n": 4321,
+      "n_cold": 1241,
+      "auc_sa": 0.7875229531992849,
+      "auc_sa_warm": 0.7333476106550951,
+      "auc_sa_cold": 0.8926551179249247,
+      "dec_sub_cold": 0.16032064128256496,
+      "avg_loss_cold": 0.6744560838033844,
+      "allow_rate_cold": 0.41418211120064463,
+      "dec_sub_warm": 0.22947510094212661,
+      "avg_loss_warm": 1.4383116883116882,
+      "allow_rate_warm": 0.6707792207792208,
+      "per_group": {
+        "Women Apparel": {
+          "n": 1473,
+          "adj": 0.5936385078226811
+        },
+        "Toys & Games": {
+          "n": 197,
+          "adj": 0.24326438780808798
+        },
+        "Home & Living": {
+          "n": 498,
+          "adj": 0.2598628701938841
+        },
+        "Beauty & Health": {
+          "n": 311,
+          "adj": 0.286971603416063
+        },
+        "Apparel Accessories": {
+          "n": 285,
+          "adj": 0.18964209929047482
+        },
+        "Bags & Luggage": {
+          "n": 134,
+          "adj": 0.15919048638908026
+        },
+        "Cell Phones & Accessories": {
+          "n": 226,
+          "adj": 0.19399520533607084
+        },
+        "Jewelry & Watches": {
+          "n": 434,
+          "adj": 0.3622561453963045
+        },
+        "Office & School Supplies": {
+          "n": 85,
+          "adj": 0.5641644169360965
+        },
+        "Home Textile": {
+          "n": 121,
+          "adj": 0.27683152961747864
+        },
+        "Underwear & Sleepwear": {
+          "n": 72,
+          "adj": 0.48837868858859645
+        },
+        "Baby": {
+          "n": 36,
+          "adj": 0.3662931835336375
+        },
+        "Kids": {
+          "n": 163,
+          "adj": 0.41167400887125616
+        },
+        "Men": {
+          "n": 56,
+          "adj": 0.6609564648728532
+        },
+        "ALL": {
+          "n": 44,
+          "adj": 0.5792593220961367
+        },
+        "Sports & Outdoor": {
+          "n": 87,
+          "adj": 0.7283188613362326
+        },
+        "Shoes": {
+          "n": 70,
+          "adj": 0.44323454269511675
+        },
+        "其他": {
+          "n": 29,
+          "adj": 0.7328059349616937
+        }
+      },
+      "seed": 3,
+      "scenario": "hidden",
+      "val_batch": "B05",
+      "n_train": 12618,
+      "seconds": 202.6,
+      "run_info": {
+        "margin": 0.0,
+        "calibration": {
+          "T": 1.392311592975588,
+          "b": [
+            -0.2476907515854268,
+            -0.41794388222834056,
+            -0.22853394161462284,
+            -0.23451234031346643,
+            0.0
+          ],
+          "nll_before": 1.154322745098664,
+          "nll_after": 1.1264039991514538
+        },
+        "nested_batches": [
+          "B02",
+          "B03"
+        ],
+        "margin_stats": null,
+        "warm_decision": {
+          "n_warm": 3080,
+          "calibration": {
+            "T": 1.3929895472084692,
+            "b": [
+              -0.254497873722563,
+              -0.39694633982892485,
+              -0.19855029220767975,
+              -0.2130121909483455,
+              0.0
+            ],
+            "nll_before": 1.1568282073606782,
+            "nll_after": 1.1292179156915705
+          },
+          "margin": 0.0,
+          "applied": true,
+          "n_applied": 3080,
+          "min_gap": 2,
+          "max_gap": 2
+        }
+      }
+    },
+    {
+      "total": 0.31557470506966845,
+      "ndcg_part": 0.42506162900452105,
+      "ndcg_strat": 0.39144447816200917,
+      "ndcg_cold": 0.5595302323745683,
+      "dec_score": 0.15134431916738947,
+      "dec_raw": 0.6152938863770395,
+      "avg_loss": 1.241751061744528,
+      "floor_loss": 1.355766089513231,
+      "best_loss": 0.6024175106174453,
+      "allow_rate": 0.601437438745508,
+      "n": 3061,
+      "n_cold": 745,
+      "auc_sa": 0.7849190976502124,
+      "auc_sa_warm": 0.7401847312999273,
+      "auc_sa_cold": 0.8732468169554263,
+      "dec_sub_cold": 0.12222222222222219,
+      "avg_loss_cold": 0.6375838926174496,
+      "allow_rate_cold": 0.42416107382550333,
+      "dec_sub_warm": 0.1552062868369353,
+      "avg_loss_warm": 1.436096718480138,
+      "allow_rate_warm": 0.6584628670120898,
+      "per_group": {
+        "Women Apparel": {
+          "n": 989,
+          "adj": 0.6984786662409709
+        },
+        "Sports & Outdoor": {
+          "n": 75,
+          "adj": 0.7504066103792202
+        },
+        "Home & Living": {
+          "n": 312,
+          "adj": 0.30646350658830734
+        },
+        "Beauty & Health": {
+          "n": 287,
+          "adj": 0.23646109925095465
+        },
+        "Jewelry & Watches": {
+          "n": 255,
+          "adj": 0.505433813165616
+        },
+        "Apparel Accessories": {
+          "n": 164,
+          "adj": 0.31368519980794474
+        },
+        "Kids": {
+          "n": 118,
+          "adj": 0.5025709813546801
+        },
+        "Toys & Games": {
+          "n": 236,
+          "adj": 0.09501994350335581
+        },
+        "Shoes": {
+          "n": 83,
+          "adj": 0.7563337757654214
+        },
+        "Cell Phones & Accessories": {
+          "n": 132,
+          "adj": 0.26919439594475814
+        },
+        "Bags & Luggage": {
+          "n": 164,
+          "adj": 0.024547993891736956
+        },
+        "Men": {
+          "n": 36,
+          "adj": 0.7047097455684062
+        },
+        "Home Textile": {
+          "n": 50,
+          "adj": 0.16716447919163197
+        },
+        "Office & School Supplies": {
+          "n": 61,
+          "adj": 0.19114592976797778
+        },
+        "Underwear & Sleepwear": {
+          "n": 33,
+          "adj": 0.03560046956443625
+        },
+        "Baby": {
+          "n": 25,
+          "adj": 0.3148843912318665
+        },
+        "ALL": {
+          "n": 28,
+          "adj": 0.2729508830598977
+        },
+        "其他": {
+          "n": 13,
+          "adj": 0.9009487226389822
+        }
+      },
+      "seed": 4,
+      "scenario": "public",
+      "val_batch": "B04",
+      "n_train": 12618,
+      "seconds": 128.3,
+      "run_info": {
+        "margin": 0.0,
+        "calibration": {
+          "T": 1.3957131261339792,
+          "b": [
+            -0.2360111861193252,
+            -0.36135266846198283,
+            -0.1923889291618778,
+            -0.24033598176888477,
+            0.0
+          ],
+          "nll_before": 1.1538900662365474,
+          "nll_after": 1.1259856405002602
+        },
+        "nested_batches": [
+          "B02",
+          "B03"
+        ],
+        "margin_stats": null,
+        "warm_decision": {
+          "n_warm": null,
+          "calibration": null,
+          "margin": null,
+          "applied": false,
+          "n_applied": 0,
+          "min_gap": 2,
+          "max_gap": 1
+        }
+      }
+    },
+    {
+      "total": 0.3695253535707549,
+      "ndcg_part": 0.45434673112651985,
+      "ndcg_strat": 0.44933803150734225,
+      "ndcg_cold": 0.4743815296032302,
+      "dec_score": 0.24229328723710752,
+      "dec_raw": 0.6266325951164111,
+      "avg_loss": 1.2006479981485767,
+      "floor_loss": 1.3952788706317982,
+      "best_loss": 0.5919925943068735,
+      "allow_rate": 0.6063411247396436,
+      "n": 4321,
+      "n_cold": 1020,
+      "auc_sa": 0.7975792221671778,
+      "auc_sa_warm": 0.7591344289068083,
+      "auc_sa_cold": 0.895445878886314,
+      "dec_sub_cold": 0.12378640776699013,
+      "avg_loss_cold": 0.6735294117647059,
+      "allow_rate_cold": 0.38823529411764707,
+      "dec_sub_warm": 0.25825433148087606,
+      "avg_loss_warm": 1.3635262041805514,
+      "allow_rate_warm": 0.6737352317479551,
+      "per_group": {
+        "Women Apparel": {
+          "n": 1473,
+          "adj": 0.5804299792625834
+        },
+        "Toys & Games": {
+          "n": 197,
+          "adj": 0.3027484050565904
+        },
+        "Home & Living": {
+          "n": 498,
+          "adj": 0.2562538950340754
+        },
+        "Beauty & Health": {
+          "n": 311,
+          "adj": 0.34854312358672357
+        },
+        "Apparel Accessories": {
+          "n": 285,
+          "adj": 0.30318260768182315
+        },
+        "Bags & Luggage": {
+          "n": 134,
+          "adj": 0.04160203924382734
+        },
+        "Cell Phones & Accessories": {
+          "n": 226,
+          "adj": 0.24536804282705044
+        },
+        "Jewelry & Watches": {
+          "n": 434,
+          "adj": 0.4194498981184015
+        },
+        "Office & School Supplies": {
+          "n": 85,
+          "adj": 0.5531393266756567
+        },
+        "Home Textile": {
+          "n": 121,
+          "adj": 0.46765063581714345
+        },
+        "Underwear & Sleepwear": {
+          "n": 72,
+          "adj": 0.6045786489026693
+        },
+        "Baby": {
+          "n": 36,
+          "adj": 0.4226868763799851
+        },
+        "Kids": {
+          "n": 163,
+          "adj": 0.41316107868320906
+        },
+        "Men": {
+          "n": 56,
+          "adj": 0.6171980232362538
+        },
+        "ALL": {
+          "n": 44,
+          "adj": 0.6658989076158095
+        },
+        "Sports & Outdoor": {
+          "n": 87,
+          "adj": 0.6813660057319628
+        },
+        "Shoes": {
+          "n": 70,
+          "adj": 0.4303008826095532
+        },
+        "其他": {
+          "n": 29,
+          "adj": 0.7345261906688422
+        }
+      },
+      "seed": 4,
+      "scenario": "public",
+      "val_batch": "B05",
+      "n_train": 15679,
+      "seconds": 161.0,
+      "run_info": {
+        "margin": 0.0,
+        "calibration": {
+          "T": 1.3346468876683284,
+          "b": [
+            -0.2075695080056639,
+            -0.2637680066014074,
+            -0.19920440860476119,
+            -0.20126939762561966,
+            0.0
+          ],
+          "nll_before": 1.1440703926771292,
+          "nll_after": 1.1229381759178396
+        },
+        "nested_batches": [
+          "B02",
+          "B03",
+          "B04"
+        ],
+        "margin_stats": null,
+        "warm_decision": {
+          "n_warm": null,
+          "calibration": null,
+          "margin": null,
+          "applied": false,
+          "n_applied": 0,
+          "min_gap": 2,
+          "max_gap": 1
+        }
+      }
+    },
+    {
+      "total": 0.2858947574674277,
+      "ndcg_part": 0.4339934307024344,
+      "ndcg_strat": 0.41664324495681737,
+      "ndcg_cold": 0.5033941736849022,
+      "dec_score": 0.06374674761491764,
+      "dec_raw": 0.5755848240613328,
+      "avg_loss": 1.3077425677883046,
+      "floor_loss": 1.355766089513231,
+      "best_loss": 0.6024175106174453,
+      "allow_rate": 0.5864096700424698,
+      "n": 3061,
+      "n_cold": 1025,
+      "auc_sa": 0.7652726418970477,
+      "auc_sa_warm": 0.6934579439252337,
+      "auc_sa_cold": 0.8641363636363637,
+      "dec_sub_cold": 0.13272311212814655,
+      "avg_loss_cold": 0.7307317073170732,
+      "allow_rate_cold": 0.4370731707317073,
+      "dec_sub_warm": 0.04761904761904771,
+      "avg_loss_warm": 1.5982318271119842,
+      "allow_rate_warm": 0.6615913555992141,
+      "per_group": {
+        "Women Apparel": {
+          "n": 989,
+          "adj": 0.7123267076301375
+        },
+        "Sports & Outdoor": {
+          "n": 75,
+          "adj": 0.7834601695832759
+        },
+        "Home & Living": {
+          "n": 312,
+          "adj": 0.2783996218126655
+        },
+        "Beauty & Health": {
+          "n": 287,
+          "adj": 0.25709317174342794
+        },
+        "Jewelry & Watches": {
+          "n": 255,
+          "adj": 0.471385278727871
+        },
+        "Apparel Accessories": {
+          "n": 164,
+          "adj": 0.2978134630600989
+        },
+        "Kids": {
+          "n": 118,
+          "adj": 0.7112348282623465
+        },
+        "Toys & Games": {
+          "n": 236,
+          "adj": 0.07324537718831711
+        },
+        "Shoes": {
+          "n": 83,
+          "adj": 0.6701115834023139
+        },
+        "Cell Phones & Accessories": {
+          "n": 132,
+          "adj": 0.2047581680734485
+        },
+        "Bags & Luggage": {
+          "n": 164,
+          "adj": 0.1133714085322934
+        },
+        "Men": {
+          "n": 36,
+          "adj": 0.6865636221620015
+        },
+        "Home Textile": {
+          "n": 50,
+          "adj": 0.056294063059305066
+        },
+        "Office & School Supplies": {
+          "n": 61,
+          "adj": 0.2243790998290276
+        },
+        "Underwear & Sleepwear": {
+          "n": 33,
+          "adj": 0.11231638700965789
+        },
+        "Baby": {
+          "n": 25,
+          "adj": 0.8151775839374986
+        },
+        "ALL": {
+          "n": 28,
+          "adj": 0.2383850486317385
+        },
+        "其他": {
+          "n": 13,
+          "adj": 0.7932628265772869
+        }
+      },
+      "seed": 4,
+      "scenario": "hidden",
+      "val_batch": "B04",
+      "n_train": 9034,
+      "seconds": 141.4,
+      "run_info": {
+        "margin": 0.0,
+        "calibration": {
+          "T": 1.4772223405246856,
+          "b": [
+            -0.28705771849711975,
+            -0.33558867964454636,
+            -0.08095313426492394,
+            -0.1351594158009765,
+            0.0
+          ],
+          "nll_before": 1.1743115087185823,
+          "nll_after": 1.1395613303826897
+        },
+        "nested_batches": [
+          "B02"
+        ],
+        "margin_stats": null,
+        "warm_decision": {
+          "n_warm": 2036,
+          "calibration": {
+            "T": 1.471549870757883,
+            "b": [
+              -0.2855245625451622,
+              -0.32848184434878736,
+              -0.06473960245791245,
+              -0.10562459374882517,
+              0.0
+            ],
+            "nll_before": 1.1721132910573568,
+            "nll_after": 1.137886291498155
+          },
+          "margin": 0.0,
+          "applied": true,
+          "n_applied": 2036,
+          "min_gap": 2,
+          "max_gap": 2
+        }
+      }
+    },
+    {
+      "total": 0.3564795962857594,
+      "ndcg_part": 0.4354848164351631,
+      "ndcg_strat": 0.4199310755793152,
+      "ndcg_cold": 0.49769977985855474,
+      "dec_score": 0.23797176606165382,
+      "dec_raw": 0.6245031232254401,
+      "avg_loss": 1.2041194168016662,
+      "floor_loss": 1.3952788706317982,
+      "best_loss": 0.5919925943068735,
+      "allow_rate": 0.6081925480212914,
+      "n": 4321,
+      "n_cold": 1241,
+      "auc_sa": 0.7875422805816398,
+      "auc_sa_warm": 0.7335980489220623,
+      "auc_sa_cold": 0.892316808714509,
+      "dec_sub_cold": 0.13627254509018039,
+      "avg_loss_cold": 0.6841257050765511,
+      "allow_rate_cold": 0.41418211120064463,
+      "dec_sub_warm": 0.25504710632570665,
+      "avg_loss_warm": 1.4136363636363636,
+      "allow_rate_warm": 0.6863636363636364,
+      "per_group": {
+        "Women Apparel": {
+          "n": 1473,
+          "adj": 0.5954372237291552
+        },
+        "Toys & Games": {
+          "n": 197,
+          "adj": 0.18503975094526529
+        },
+        "Home & Living": {
+          "n": 498,
+          "adj": 0.22362018401139536
+        },
+        "Beauty & Health": {
+          "n": 311,
+          "adj": 0.31853156256136134
+        },
+        "Apparel Accessories": {
+          "n": 285,
+          "adj": 0.21421247766694249
+        },
+        "Bags & Luggage": {
+          "n": 134,
+          "adj": 0.14018564286035695
+        },
+        "Cell Phones & Accessories": {
+          "n": 226,
+          "adj": 0.16561276944924397
+        },
+        "Jewelry & Watches": {
+          "n": 434,
+          "adj": 0.4092448981244683
+        },
+        "Office & School Supplies": {
+          "n": 85,
+          "adj": 0.5268220289728321
+        },
+        "Home Textile": {
+          "n": 121,
+          "adj": 0.2904710956530749
+        },
+        "Underwear & Sleepwear": {
+          "n": 72,
+          "adj": 0.5236823236534958
+        },
+        "Baby": {
+          "n": 36,
+          "adj": 0.359952239971355
+        },
+        "Kids": {
+          "n": 163,
+          "adj": 0.36278801547445844
+        },
+        "Men": {
+          "n": 56,
+          "adj": 0.678626337672328
+        },
+        "ALL": {
+          "n": 44,
+          "adj": 0.6092452459764187
+        },
+        "Sports & Outdoor": {
+          "n": 87,
+          "adj": 0.7375254480458537
+        },
+        "Shoes": {
+          "n": 70,
+          "adj": 0.49774934738975696
+        },
+        "其他": {
+          "n": 29,
+          "adj": 0.7200127682699116
+        }
+      },
+      "seed": 4,
+      "scenario": "hidden",
+      "val_batch": "B05",
+      "n_train": 12618,
+      "seconds": 211.5,
+      "run_info": {
+        "margin": 0.0,
+        "calibration": {
+          "T": 1.3957131261339792,
+          "b": [
+            -0.2360111861193252,
+            -0.36135266846198283,
+            -0.1923889291618778,
+            -0.24033598176888477,
+            0.0
+          ],
+          "nll_before": 1.1538900662365474,
+          "nll_after": 1.1259856405002602
+        },
+        "nested_batches": [
+          "B02",
+          "B03"
+        ],
+        "margin_stats": null,
+        "warm_decision": {
+          "n_warm": 3080,
+          "calibration": {
+            "T": 1.3819771978771391,
+            "b": [
+              -0.23290049779418506,
+              -0.35370794531629907,
+              -0.18150895036992837,
+              -0.21490892201075742,
+              0.0
+            ],
+            "nll_before": 1.151924831651906,
+            "nll_after": 1.1259107623767652
+          },
+          "margin": 0.0,
+          "applied": true,
+          "n_applied": 3080,
+          "min_gap": 2,
+          "max_gap": 2
+        }
+      }
+    },
+    {
+      "total": 0.31686683042408137,
+      "ndcg_part": 0.4379119044217488,
+      "ndcg_strat": 0.4075233022077443,
+      "ndcg_cold": 0.5594663132777669,
+      "dec_score": 0.13529921942758025,
+      "dec_raw": 0.608020444269707,
+      "avg_loss": 1.2538386148317544,
+      "floor_loss": 1.355766089513231,
+      "best_loss": 0.6024175106174453,
+      "allow_rate": 0.5955570075138844,
+      "n": 3061,
+      "n_cold": 745,
+      "auc_sa": 0.7862113830682241,
+      "auc_sa_warm": 0.7412383124546115,
+      "auc_sa_cold": 0.8761678596115683,
+      "dec_sub_cold": 0.14814814814814797,
+      "avg_loss_cold": 0.6281879194630873,
+      "allow_rate_cold": 0.4214765100671141,
+      "dec_sub_warm": 0.13359528487229874,
+      "avg_loss_warm": 1.4550949913644213,
+      "allow_rate_warm": 0.6515544041450777,
+      "per_group": {
+        "Women Apparel": {
+          "n": 989,
+          "adj": 0.701268133579807
+        },
+        "Sports & Outdoor": {
+          "n": 75,
+          "adj": 0.7520872312041825
+        },
+        "Home & Living": {
+          "n": 312,
+          "adj": 0.2916608631903396
+        },
+        "Beauty & Health": {
+          "n": 287,
+          "adj": 0.27081592521565373
+        },
+        "Jewelry & Watches": {
+          "n": 255,
+          "adj": 0.5289106642343396
+        },
+        "Apparel Accessories": {
+          "n": 164,
+          "adj": 0.35108340360385787
+        },
+        "Kids": {
+          "n": 118,
+          "adj": 0.5532061006465355
+        },
+        "Toys & Games": {
+          "n": 236,
+          "adj": 0.13512508305763607
+        },
+        "Shoes": {
+          "n": 83,
+          "adj": 0.7677564283422706
+        },
+        "Cell Phones & Accessories": {
+          "n": 132,
+          "adj": 0.28220149967655817
+        },
+        "Bags & Luggage": {
+          "n": 164,
+          "adj": 0.12216399557717862
+        },
+        "Men": {
+          "n": 36,
+          "adj": 0.7017147780941977
+        },
+        "Home Textile": {
+          "n": 50,
+          "adj": 0.16953911665014104
+        },
+        "Office & School Supplies": {
+          "n": 61,
+          "adj": 0.16323063729790227
+        },
+        "Underwear & Sleepwear": {
+          "n": 33,
+          "adj": 0.07914244493940975
+        },
+        "Baby": {
+          "n": 25,
+          "adj": 0.3055048126131327
+        },
+        "ALL": {
+          "n": 28,
+          "adj": 0.27696159730679815
+        },
+        "其他": {
+          "n": 13,
+          "adj": 0.8830467245094559
+        }
+      },
+      "seed": 5,
+      "scenario": "public",
+      "val_batch": "B04",
+      "n_train": 12618,
+      "seconds": 147.6,
+      "run_info": {
+        "margin": 0.0,
+        "calibration": {
+          "T": 1.3973793432915844,
+          "b": [
+            -0.2726448920605638,
+            -0.4367365639970834,
+            -0.24048064190585045,
+            -0.2735674688301186,
+            0.0
+          ],
+          "nll_before": 1.1565431948798428,
+          "nll_after": 1.1278391117504345
+        },
+        "nested_batches": [
+          "B02",
+          "B03"
+        ],
+        "margin_stats": null,
+        "warm_decision": {
+          "n_warm": null,
+          "calibration": null,
+          "margin": null,
+          "applied": false,
+          "n_applied": 0,
+          "min_gap": 2,
+          "max_gap": 1
+        }
+      }
+    },
+    {
+      "total": 0.36982377817795875,
+      "ndcg_part": 0.4594537280590103,
+      "ndcg_strat": 0.4569254437477268,
+      "ndcg_cold": 0.46956686530414415,
+      "dec_score": 0.23537885335638148,
+      "dec_raw": 0.6232254400908575,
+      "avg_loss": 1.20620226799352,
+      "floor_loss": 1.3952788706317982,
+      "best_loss": 0.5919925943068735,
+      "allow_rate": 0.5998611432538764,
+      "n": 4321,
+      "n_cold": 1020,
+      "auc_sa": 0.7968933320221636,
+      "auc_sa_warm": 0.7580728794528937,
+      "auc_sa_cold": 0.8954779772871715,
+      "dec_sub_cold": 0.08737864077669899,
+      "avg_loss_cold": 0.6882352941176471,
+      "allow_rate_cold": 0.38823529411764707,
+      "dec_sub_warm": 0.2553121935272965,
+      "avg_loss_warm": 1.3662526507119055,
+      "allow_rate_warm": 0.6652529536504089,
+      "per_group": {
+        "Women Apparel": {
+          "n": 1473,
+          "adj": 0.5929866659888076
+        },
+        "Toys & Games": {
+          "n": 197,
+          "adj": 0.3229372629312433
+        },
+        "Home & Living": {
+          "n": 498,
+          "adj": 0.25927242869784123
+        },
+        "Beauty & Health": {
+          "n": 311,
+          "adj": 0.35314436422341783
+        },
+        "Apparel Accessories": {
+          "n": 285,
+          "adj": 0.290901478744385
+        },
+        "Bags & Luggage": {
+          "n": 134,
+          "adj": 0.06709908493010767
+        },
+        "Cell Phones & Accessories": {
+          "n": 226,
+          "adj": 0.20049853511350613
+        },
+        "Jewelry & Watches": {
+          "n": 434,
+          "adj": 0.4314970212368618
+        },
+        "Office & School Supplies": {
+          "n": 85,
+          "adj": 0.5057382859454884
+        },
+        "Home Textile": {
+          "n": 121,
+          "adj": 0.4245225359497999
+        },
+        "Underwear & Sleepwear": {
+          "n": 72,
+          "adj": 0.7341104257488877
+        },
+        "Baby": {
+          "n": 36,
+          "adj": 0.4383422410882282
+        },
+        "Kids": {
+          "n": 163,
+          "adj": 0.4735387511344806
+        },
+        "Men": {
+          "n": 56,
+          "adj": 0.6324974524000166
+        },
+        "ALL": {
+          "n": 44,
+          "adj": 0.6729487559674314
+        },
+        "Sports & Outdoor": {
+          "n": 87,
+          "adj": 0.6609492269676566
+        },
+        "Shoes": {
+          "n": 70,
+          "adj": 0.40642524910712774
+        },
+        "其他": {
+          "n": 29,
+          "adj": 0.7572482212837947
+        }
+      },
+      "seed": 5,
+      "scenario": "public",
+      "val_batch": "B05",
+      "n_train": 15679,
+      "seconds": 176.5,
+      "run_info": {
+        "margin": 0.0,
+        "calibration": {
+          "T": 1.3374800913879425,
+          "b": [
+            -0.22383953318645652,
+            -0.31438291946148234,
+            -0.2208822661243151,
+            -0.20156371282943164,
+            0.0
+          ],
+          "nll_before": 1.1459693595867682,
+          "nll_after": 1.1246685317138014
+        },
+        "nested_batches": [
+          "B02",
+          "B03",
+          "B04"
+        ],
+        "margin_stats": null,
+        "warm_decision": {
+          "n_warm": null,
+          "calibration": null,
+          "margin": null,
+          "applied": false,
+          "n_applied": 0,
+          "min_gap": 2,
+          "max_gap": 1
+        }
+      }
+    },
+    {
+      "total": 0.29709249650387465,
+      "ndcg_part": 0.42750455112600094,
+      "ndcg_strat": 0.40713278592586666,
+      "ndcg_cold": 0.508991611926538,
+      "dec_score": 0.10147441457068533,
+      "dec_raw": 0.5926872419893847,
+      "avg_loss": 1.2793204835021235,
+      "floor_loss": 1.355766089513231,
+      "best_loss": 0.6024175106174453,
+      "allow_rate": 0.5818360013067625,
+      "n": 3061,
+      "n_cold": 1025,
+      "auc_sa": 0.7649931847677929,
+      "auc_sa_warm": 0.6938460871262224,
+      "auc_sa_cold": 0.8630454545454546,
+      "dec_sub_cold": 0.14645308924485137,
+      "avg_loss_cold": 0.7248780487804878,
+      "allow_rate_cold": 0.43317073170731707,
+      "dec_sub_warm": 0.09095773140716959,
+      "avg_loss_warm": 1.5584479371316307,
+      "allow_rate_warm": 0.656679764243615,
+      "per_group": {
+        "Women Apparel": {
+          "n": 989,
+          "adj": 0.7167864537741883
+        },
+        "Sports & Outdoor": {
+          "n": 75,
+          "adj": 0.7896847126284621
+        },
+        "Home & Living": {
+          "n": 312,
+          "adj": 0.29940660604289704
+        },
+        "Beauty & Health": {
+          "n": 287,
+          "adj": 0.2518694162354071
+        },
+        "Jewelry & Watches": {
+          "n": 255,
+          "adj": 0.4152835884195455
+        },
+        "Apparel Accessories": {
+          "n": 164,
+          "adj": 0.3032686034184216
+        },
+        "Kids": {
+          "n": 118,
+          "adj": 0.5775579674225909
+        },
+        "Toys & Games": {
+          "n": 236,
+          "adj": 0.08721745397066884
+        },
+        "Shoes": {
+          "n": 83,
+          "adj": 0.6639027442911678
+        },
+        "Cell Phones & Accessories": {
+          "n": 132,
+          "adj": 0.1838899286194042
+        },
+        "Bags & Luggage": {
+          "n": 164,
+          "adj": 0.12925400641733756
+        },
+        "Men": {
+          "n": 36,
+          "adj": 0.6907148743757098
+        },
+        "Home Textile": {
+          "n": 50,
+          "adj": 0.12311026237085636
+        },
+        "Office & School Supplies": {
+          "n": 61,
+          "adj": 0.2069542364512531
+        },
+        "Underwear & Sleepwear": {
+          "n": 33,
+          "adj": 0.12184205573836371
+        },
+        "Baby": {
+          "n": 25,
+          "adj": 0.729204540188248
+        },
+        "ALL": {
+          "n": 28,
+          "adj": 0.15292474821064647
+        },
+        "其他": {
+          "n": 13,
+          "adj": 0.8855179480904314
+        }
+      },
+      "seed": 5,
+      "scenario": "hidden",
+      "val_batch": "B04",
+      "n_train": 9034,
+      "seconds": 139.8,
+      "run_info": {
+        "margin": 0.0,
+        "calibration": {
+          "T": 1.4933074349394442,
+          "b": [
+            -0.27947443948816547,
+            -0.38583590245159693,
+            -0.12430470506136622,
+            -0.11085901022417656,
+            0.0
+          ],
+          "nll_before": 1.180194176921325,
+          "nll_after": 1.1424791055074808
+        },
+        "nested_batches": [
+          "B02"
+        ],
+        "margin_stats": null,
+        "warm_decision": {
+          "n_warm": 2036,
+          "calibration": {
+            "T": 1.511125535838872,
+            "b": [
+              -0.3323598240871961,
+              -0.3504961601282784,
+              -0.08421006312612724,
+              -0.08192207527101578,
+              0.0
+            ],
+            "nll_before": 1.1812299060327958,
+            "nll_after": 1.142477970857627
+          },
+          "margin": 0.0,
+          "applied": true,
+          "n_applied": 2036,
+          "min_gap": 2,
+          "max_gap": 2
+        }
+      }
+    },
+    {
+      "total": 0.35086926048252404,
+      "ndcg_part": 0.43689004279978916,
+      "ndcg_strat": 0.42185489523348324,
+      "ndcg_cold": 0.4970306330650126,
+      "dec_score": 0.22183808700662633,
+      "dec_raw": 0.6165530948324816,
+      "avg_loss": 1.2170793797732007,
+      "floor_loss": 1.3952788706317982,
+      "best_loss": 0.5919925943068735,
+      "allow_rate": 0.6033325619069659,
+      "n": 4321,
+      "n_cold": 1241,
+      "auc_sa": 0.7863013080153901,
+      "auc_sa_warm": 0.7313885748658282,
+      "auc_sa_cold": 0.8927938036882008,
+      "dec_sub_cold": 0.15430861723446876,
+      "avg_loss_cold": 0.6768734891216761,
+      "allow_rate_cold": 0.41418211120064463,
+      "dec_sub_warm": 0.23317631224764476,
+      "avg_loss_warm": 1.4347402597402596,
+      "allow_rate_warm": 0.6795454545454546,
+      "per_group": {
+        "Women Apparel": {
+          "n": 1473,
+          "adj": 0.6014064212795824
+        },
+        "Toys & Games": {
+          "n": 197,
+          "adj": 0.23422310351358963
+        },
+        "Home & Living": {
+          "n": 498,
+          "adj": 0.25656648934103155
+        },
+        "Beauty & Health": {
+          "n": 311,
+          "adj": 0.35052005633729366
+        },
+        "Apparel Accessories": {
+          "n": 285,
+          "adj": 0.18074459669928594
+        },
+        "Bags & Luggage": {
+          "n": 134,
+          "adj": 0.1665120106418087
+        },
+        "Cell Phones & Accessories": {
+          "n": 226,
+          "adj": 0.18700153917411727
+        },
+        "Jewelry & Watches": {
+          "n": 434,
+          "adj": 0.37956275090324626
+        },
+        "Office & School Supplies": {
+          "n": 85,
+          "adj": 0.5517934554108557
+        },
+        "Home Textile": {
+          "n": 121,
+          "adj": 0.29864014375273534
+        },
+        "Underwear & Sleepwear": {
+          "n": 72,
+          "adj": 0.5139342855647354
+        },
+        "Baby": {
+          "n": 36,
+          "adj": 0.3720903672113062
+        },
+        "Kids": {
+          "n": 163,
+          "adj": 0.3544029822012231
+        },
+        "Men": {
+          "n": 56,
+          "adj": 0.6599884291749187
+        },
+        "ALL": {
+          "n": 44,
+          "adj": 0.5748895006660766
+        },
+        "Sports & Outdoor": {
+          "n": 87,
+          "adj": 0.7185859416441763
+        },
+        "Shoes": {
+          "n": 70,
+          "adj": 0.4577018557149367
+        },
+        "其他": {
+          "n": 29,
+          "adj": 0.7348241849717801
+        }
+      },
+      "seed": 5,
+      "scenario": "hidden",
+      "val_batch": "B05",
+      "n_train": 12618,
+      "seconds": 186.2,
+      "run_info": {
+        "margin": 0.0,
+        "calibration": {
+          "T": 1.3973793432915844,
+          "b": [
+            -0.2726448920605638,
+            -0.4367365639970834,
+            -0.24048064190585045,
+            -0.2735674688301186,
+            0.0
+          ],
+          "nll_before": 1.1565431948798428,
+          "nll_after": 1.1278391117504345
+        },
+        "nested_batches": [
+          "B02",
+          "B03"
+        ],
+        "margin_stats": null,
+        "warm_decision": {
+          "n_warm": 3080,
+          "calibration": {
+            "T": 1.3981636384272393,
+            "b": [
+              -0.2922278744873241,
+              -0.40918862410182194,
+              -0.21037226833156547,
+              -0.23666957582290873,
+              0.0
+            ],
+            "nll_before": 1.1556029639486918,
+            "nll_after": 1.1280876318337831
+          },
+          "margin": 0.0,
+          "applied": true,
+          "n_applied": 3080,
+          "min_gap": 2,
+          "max_gap": 2
+        }
+      }
+    }
+  ]
+}
