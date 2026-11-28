@@ -23,6 +23,9 @@ OPTIONAL_FEATURE_GROUPS = [
     "shop_past_tiers",     # 本店更早批次训练商品的完整档位分布（历史表只给 S/A 命中率分档）
     "attr_twin",           # 属性原文（词集合）完全相同的更早商品的档位，含"别家店的同款"；本批同款数
     "batch_shop_profile",  # 本店本批上新行为（类目数、每类目款数、有参照价比例、平均属性种类），无标签
+    # ITER-38：
+    "ct_ratio",      # 类目需求 / 供给比 log1p(demand_index) − log1p(supply_count)（当期），B01 缺失保留
+    "ct_ratio_rel",  # 该比值的同批相对位置：本批全部类目内分位、同批同 shop_main_cate 商品内分位
 ]
 
 DEFAULT_CONFIG = {
