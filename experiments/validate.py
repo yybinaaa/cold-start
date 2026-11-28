@@ -178,6 +178,8 @@ def main():
     ap.add_argument("--drop-groups", default="", help="去掉的特征组，逗号分隔")
     ap.add_argument("--add-groups", default="", help="加上的可选特征组，逗号分隔（如 shop_hist_delta）")
     ap.add_argument("--drop-features", default="", help="按列名去掉的特征，逗号分隔（如 is_complete）；等价于 drop_features 配置")
+    ap.add_argument("--cold-decision-set", action="append",
+                    help="ITER-35：新店决策模型的覆盖项 k=v（列表值用逗号分隔），可重复")
     ap.add_argument("--warm-decision-set", action="append",
                     help="老店决策模型的配置覆盖（ITER-21），如 price_fill_method=shop_mean；"
                          "列表型配置用逗号，如 price_fill_cols=price_pct_cate,price_pct_group")
@@ -189,6 +191,9 @@ def main():
     a = ap.parse_args()
 
     overrides = parse_set(a.set)
+    for k, v in list(overrides.items()):  # ITER-35：列表型配置项也可写成逗号分隔，免去命令行里的 JSON 引号
+        if "." not in k and isinstance(make_config().get(k), list) and isinstance(v, str):
+            overrides[k] = [c.strip() for c in v.split(",") if c.strip()]
     drop = [g for g in a.drop_groups.split(",") if g]
     add = [g for g in a.add_groups.split(",") if g]
     if drop or add:
@@ -208,6 +213,13 @@ def main():
     tek = [c.strip() for c in a.te_extra_keys.split(",") if c.strip()]
     if tek:
         overrides["te_extra_keys"] = tek
+    if a.cold_decision_set:  # ITER-35
+        cdo = {}
+        for k, v in parse_set(a.cold_decision_set).items():
+            if isinstance(make_config().get(k), list) and isinstance(v, str):
+                v = [c.strip() for c in v.split(",") if c.strip()]
+            cdo[k] = v
+        overrides["cold_decision_overrides"] = cdo
     if a.warm_decision_set:
         wdo = {}
         for k, v in parse_set(a.warm_decision_set).items():
@@ -246,6 +258,9 @@ def main():
                     for k in ("n_cold", "cold_margin", "cold_margin_stats"):  # ITER-25 开关打开时才有
                         if k in info:
                             run_info[k] = info[k]
+                    if "cold_decision" in info:  # ITER-35
+                        run_info["cold_decision"] = {k: info["cold_decision"].get(k)
+                                                     for k in ("n_cold", "calibration", "margin")}
                     if "warm_decision" in info:  # ITER-31：老店决策模型的校准与阈值（只记录，不影响结果）
                         run_info["warm_decision"] = {k: info["warm_decision"].get(k)
                                                      for k in ("n_warm", "calibration", "margin",

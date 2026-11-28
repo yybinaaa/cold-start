@@ -9,6 +9,9 @@ from .data import TIERS
 
 
 def resolve_backend(name):
+    if name == "xgboost":  # ITER-35：只用于 xgb_bags 的额外五分类，不能作为主后端
+        import xgboost  # noqa: F401
+        return "xgboost"
     if name in ("auto", "lightgbm"):
         try:
             import lightgbm  # noqa: F401
@@ -19,9 +22,13 @@ def resolve_backend(name):
     return "sklearn"
 
 
-def fit_predict_proba(Xtr, ytr, Xte, cat_cols, cfg):
-    """返回 (P_test[n,5], backend_name, model)。"""
-    backend = resolve_backend(cfg["backend"])
+def fit_predict_proba(Xtr, ytr, Xte, cat_cols, cfg, sample_weight=None, backend=None):
+    """返回 (P_test[n,5], backend_name, model)。
+
+    sample_weight：训练行权重（ITER-35 sample_weight_decay），None = 不加权（与原行为逐位相同）。
+    backend：覆盖 cfg["backend"]，只用于 ITER-35 的 xgb_bags（"xgboost"）。
+    """
+    backend = resolve_backend(backend or cfg["backend"])
     g = cfg["gbdt"]
     seed = cfg["seed"]
     # 训练集里全缺失的列没有信息（例如训练只覆盖 B01–B02 时的 ct_demand_prev），统一剔除
@@ -46,8 +53,26 @@ def fit_predict_proba(Xtr, ytr, Xte, cat_cols, cfg):
             force_row_wise=True,
             verbose=-1,
         )
-        model.fit(Xtr, ytr, categorical_feature=[c for c in cat_cols if c in cols])
+        model.fit(Xtr, ytr, sample_weight=sample_weight, categorical_feature=[c for c in cat_cols if c in cols])
         P = model.predict_proba(Xte)
+        classes = model.classes_
+    elif backend == "xgboost":
+        import xgboost as xgb
+        classes = np.unique(ytr)          # XGBoost 要求类别连续编号；缺档时映射回 5 档
+        model = xgb.XGBClassifier(
+            objective="multi:softprob",
+            n_estimators=g["n_estimators"],
+            learning_rate=g["learning_rate"],
+            max_depth=0, max_leaves=g["num_leaves"], grow_policy="lossguide", tree_method="hist",
+            subsample=g["subsample"],
+            colsample_bytree=g["colsample_bytree"],
+            reg_lambda=g["reg_lambda"],
+            random_state=seed,
+            n_jobs=cfg["n_threads"],
+            verbosity=0,
+        )
+        model.fit(Xtr.values.astype(float), np.searchsorted(classes, ytr), sample_weight=sample_weight)
+        P = model.predict_proba(Xte.values.astype(float))
     else:
         from sklearn.ensemble import HistGradientBoostingClassifier
         mask = np.array([c in cat_cols for c in cols])
@@ -62,10 +87,11 @@ def fit_predict_proba(Xtr, ytr, Xte, cat_cols, cfg):
             early_stopping=False,
             random_state=seed,
         )
-        model.fit(Xtr.values, ytr)
+        model.fit(Xtr.values, ytr, sample_weight=sample_weight)
         P = model.predict_proba(Xte.values)
+        classes = model.classes_
     full = np.zeros((len(Xte), len(TIERS)))
-    full[:, model.classes_] = P
+    full[:, classes] = P
     return full, backend, model
 
 
@@ -73,7 +99,7 @@ def fit_predict_proba(Xtr, ytr, Xte, cat_cols, cfg):
 RANK_LABEL_GAIN = [0, 1, 3, 7, 15]
 
 
-def fit_predict_rank(Xtr, ytr, Xte, cat_cols, cfg, query_tr):
+def fit_predict_rank(Xtr, ytr, Xte, cat_cols, cfg, query_tr, sample_weight=None):
     """排序专用模型（ITER-04）。返回 (test_scores[n], 实际用到的模型名)。
 
     rank_model=lambdarank：LightGBM lambdarank，查询组 = query_tr（训练集的 批次|shop_main_cate），
@@ -109,11 +135,13 @@ def fit_predict_rank(Xtr, ytr, Xte, cat_cols, cfg, query_tr):
             assert sizes.sum() == len(order)
             model = lgb.LGBMRanker(objective="lambdarank", label_gain=RANK_LABEL_GAIN,
                                    lambdarank_truncation_level=rk["truncation_level"], **common)
-            model.fit(Xtr.iloc[order], (4 - ytr)[order], group=sizes, categorical_feature=cats)
+            # 权重：LightGBM 排序任务按查询组取组内平均；查询组含批次，组内权重相同
+            model.fit(Xtr.iloc[order], (4 - ytr)[order], group=sizes, categorical_feature=cats,
+                      sample_weight=None if sample_weight is None else np.asarray(sample_weight)[order])
             used = "lightgbm-lambdarank"
         else:
             model = lgb.LGBMRegressor(objective="regression", **common)
-            model.fit(Xtr, y_gain, categorical_feature=cats)
+            model.fit(Xtr, y_gain, sample_weight=sample_weight, categorical_feature=cats)
             used = "lightgbm-regression"
         return np.asarray(model.predict(Xte), dtype=float), used
     from sklearn.ensemble import HistGradientBoostingRegressor
@@ -126,6 +154,6 @@ def fit_predict_rank(Xtr, ytr, Xte, cat_cols, cfg, query_tr):
         categorical_features=mask if mask.any() else None, early_stopping=False,
         random_state=cfg["seed"],
     )
-    model.fit(Xtr.values, y_gain)
+    model.fit(Xtr.values, y_gain, sample_weight=sample_weight)
     used = "sklearn-regression" + ("(lambdarank 回退)" if kind == "lambdarank" else "")
     return np.asarray(model.predict(Xte.values), dtype=float), used
