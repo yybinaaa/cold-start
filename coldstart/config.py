@@ -86,10 +86,10 @@ DEFAULT_CONFIG = {
     "rank_text_top_values": 0,
     "sample_weight_decay": 1.0,
     "cold_decision_overrides": {},
-    "xgb_bags": 0,
+    "xgb_bags": 3,
     # ITER-36：True 时 xgb_bags 个 XGBoost 只进排序分的期望增益部分；决策链路（主模型校准、嵌套、
     #   老店 / 新店模型）都只用 LightGBM。ITER-35：XGBoost 让排序 +0.0036（5/5）但老店决策 −0.0199（0/5）
-    "xgb_score_only": False,
+    "xgb_score_only": True,
     "oof_folds": 5,
     "te_smoothing": 20.0,
     # ITER-15：额外的目标编码键——把"有无站内参照价"（has_price_ref）拼进键里，让各类目在
