@@ -90,6 +90,9 @@ DEFAULT_CONFIG = {
     # ITER-36：True 时 xgb_bags 个 XGBoost 只进排序分的期望增益部分；决策链路（主模型校准、嵌套、
     #   老店 / 新店模型）都只用 LightGBM。ITER-35：XGBoost 让排序 +0.0036（5/5）但老店决策 −0.0199（0/5）
     "xgb_score_only": True,
+    # ITER-37：再加几个 XGBoost 排序模型（rank:ndcg），与各袋 LambdaRank 的百分位一起平均成排序分的另一半；
+    #   只进排序分，五分类与决策不变
+    "xgb_rank_bags": 0,
     "oof_folds": 5,
     "te_smoothing": 20.0,
     # ITER-15：额外的目标编码键——把"有无站内参照价"（has_price_ref）拼进键里，让各类目在
@@ -232,6 +235,11 @@ def make_config(overrides=None):
     xb = cfg["xgb_bags"]
     if isinstance(xb, bool) or not isinstance(xb, int) or xb < 0:
         raise ValueError("xgb_bags 必须是 >= 0 的整数，收到 %r" % (xb,))
+    xr = cfg["xgb_rank_bags"]
+    if isinstance(xr, bool) or not isinstance(xr, int) or xr < 0:
+        raise ValueError("xgb_rank_bags 必须是 >= 0 的整数，收到 %r" % (xr,))
+    if xr > 0 and cfg["rank_model"] != "lambdarank":
+        raise ValueError("xgb_rank_bags 只支持 rank_model=lambdarank")
     if not isinstance(cfg["xgb_score_only"], bool):
         raise ValueError("xgb_score_only 必须是 true / false，收到 %r" % (cfg["xgb_score_only"],))
     if cfg["xgb_score_only"] and cfg["calib"]["apply_to_score"]:
