@@ -44,10 +44,13 @@ def _rank_feature_cfg(c):
     return cr
 
 
-def fit_bagged(train, test, aux, cfg, test_hist_lag=0, n_bags=None, with_rank=True, n_xgb=None):
+def fit_bagged(train, test, aux, cfg, test_hist_lag=0, n_bags=None, with_rank=True, n_xgb=None,
+               return_parts=False):
     """返回 (P 平均[n,5], 排序模型百分位平均[n] 或 None, backend, 特征列, 排序模型名)。
 
     n_xgb：额外平均的 XGBoost 五分类个数（ITER-35），默认取 cfg["xgb_bags"]。
+    return_parts（ITER-36）：为 True 时第一项只平均 LightGBM 各袋，并在末尾多返回一项"全部袋（含 XGBoost）的平均"；
+        两者分别与不混 XGBoost、混 XGBoost 时的 P 逐位相同。
     """
     n_bags = int(cfg["n_bags"] if n_bags is None else n_bags)
     n_xgb = int(cfg.get("xgb_bags", 0) if n_xgb is None else n_xgb)
@@ -97,6 +100,8 @@ def fit_bagged(train, test, aux, cfg, test_hist_lag=0, n_bags=None, with_rank=Tr
         P, _, _ = fit_predict_proba(Xtr, ytr, Xte, cat_cols, c, sample_weight=w_tr, backend="xgboost")
         Ps.append(P)
     R = np.mean(Rs, axis=0) if Rs else None
+    if return_parts:
+        return np.mean(Ps[:n_bags], axis=0), R, backend, cols, rank_used, np.mean(Ps, axis=0)
     return np.mean(Ps, axis=0), R, backend, cols, rank_used
 
 
@@ -179,7 +184,16 @@ def calibrate_by_segment(P, seg, Pn, yn, segn, cfg):
 
 def run(train, test, aux, cfg, test_hist_lag=0):
     """返回 (pred_df, info)。pred_df 列：item_id, score, decision, p_S..p_D（决策用概率）, gap。"""
-    P, R, backend, cols, rank_used = fit_bagged(train, test, aux, cfg, test_hist_lag=test_hist_lag)
+    # ITER-36：xgb_score_only 时 XGBoost 只进排序分；决策链路一律用不混 XGBoost 的配置 cfg_dec
+    xgb_score = bool(cfg.get("xgb_score_only")) and int(cfg.get("xgb_bags", 0)) > 0
+    cfg_dec, P_mix = cfg, None
+    if xgb_score:
+        cfg_dec = copy.deepcopy(cfg)
+        cfg_dec["xgb_bags"] = 0
+        P, R, backend, cols, rank_used, P_mix = fit_bagged(train, test, aux, cfg, test_hist_lag=test_hist_lag,
+                                                           return_parts=True)
+    else:
+        P, R, backend, cols, rank_used = fit_bagged(train, test, aux, cfg, test_hist_lag=test_hist_lag)
     info = {"backend": backend, "n_features": len(cols), "features": cols, "rank_model": rank_used,
             "calibration": None, "margin": float(cfg["decision_margin"]), "nested_batches": []}
 
@@ -191,7 +205,7 @@ def run(train, test, aux, cfg, test_hist_lag=0):
         cold_te = no_hist_rows(test, aux, np.full(len(test), test_hist_lag, dtype=float), exclude_first_batch=False)
         info["n_cold"] = int(cold_te.sum())
     if cfg["calibration"] != "none" or cfg["margin_mode"] == "nested" or cfg.get("cold_decision_margin") == "nested":
-        Pn, yn, used, segn = nested_predictions(train, aux, cfg)
+        Pn, yn, used, segn = nested_predictions(train, aux, cfg_dec)
         info["nested_batches"] = used
         if Pn is not None:
             if cfg["calibration"] != "none":
@@ -206,7 +220,7 @@ def run(train, test, aux, cfg, test_hist_lag=0):
             info["n_nested"] = int(len(yn))
             nested = (Pn, yn, used)
 
-    P_score = P_dec if cfg["calib"]["apply_to_score"] else P
+    P_score = P_mix if xgb_score else (P_dec if cfg["calib"]["apply_to_score"] else P)
     pred = pd.DataFrame({"item_id": test["item_id"].values})
     if R is None:
         pred["score"] = np.round(scores_from_proba(P_score), 6)
@@ -241,7 +255,7 @@ def run(train, test, aux, cfg, test_hist_lag=0):
     if cfg.get("cold_decision_overrides"):
         # ITER-35：新店商品（上架时店铺无历史）的决策改用另一套配置的五分类模型（自带嵌套校准）；
         # 排序分与老店决策不变。新店定义同 no_hist_rows（测试集只有一个批次，不排除"最早一批"）。
-        cfg_c = copy.deepcopy(cfg)
+        cfg_c = copy.deepcopy(cfg_dec)
         cfg_c.update(copy.deepcopy(cfg["cold_decision_overrides"]))
         cfg_c["cold_decision_overrides"], cfg_c["warm_decision_overrides"] = {}, {}
         P_c, margin_c, info_c = _decision_proba(train, test, aux, cfg_c, test_hist_lag)
@@ -260,7 +274,7 @@ def run(train, test, aux, cfg, test_hist_lag=0):
                                  "applied": bool(on.any()), "overrides": cfg["warm_decision_overrides"],
                                  "n_warm": None, "n_applied": 0, "calibration": None, "margin": None}
         if on.any():
-            cfg_w = copy.deepcopy(cfg)
+            cfg_w = copy.deepcopy(cfg_dec)
             cfg_w.update(copy.deepcopy(cfg["warm_decision_overrides"]))
             cfg_w["warm_decision_overrides"] = {}
             P_w, margin_w, info_w = _decision_proba(train, test, aux, cfg_w, test_hist_lag)
