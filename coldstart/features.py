@@ -14,7 +14,7 @@ from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import StratifiedKFold
 
-from .data import GAIN, TIERS, batch_num, join_cat_trend, join_shop_hist, to_num
+from .data import GAIN, TIERS, batch_num, join_cat_ratio, join_cat_trend, join_shop_hist, to_num
 
 TIER_TO_Y = {t: i for i, t in enumerate(TIERS)}
 GAIN_VEC = np.array([GAIN[t] for t in TIERS], dtype=float)
@@ -531,6 +531,18 @@ def build_features(train, test, aux, cfg, test_hist_lag=0):
         ct = join_cat_trend(allx, aux["cat_trend"])
         for c in ct.columns:
             F["ct_" + c] = ct[c].values
+
+    if "ct_ratio" in groups or "ct_ratio_rel" in groups:
+        # ITER-38：类目需求 / 供给比（当期），B01 缺失保留。答疑纪要：supply_count 只做同批同组的相对比较
+        cr = join_cat_ratio(allx, aux["cat_trend"])
+    if "ct_ratio" in groups:
+        F["cr_dem_per_sup"] = cr["dem_per_sup"].values
+    if "ct_ratio_rel" in groups:
+        F["cr_dps_pct"] = cr["dem_per_sup_pct"].values  # 本批全部类目内的分位
+        # 同批、同一评测分组（shop_main_cate）商品之间的相对位置：只用同批商品的无标签特征
+        tmp = pd.DataFrame({"b": allx["listing_batch"].values, "g": allx["shop_main_cate"].values,
+                            "v": cr["dem_per_sup"].values})
+        F["cr_dps_pct_smc"] = tmp.groupby(["b", "g"])["v"].rank(pct=True).values
 
     if "batch_context" in groups:
         b = allx["listing_batch"].values

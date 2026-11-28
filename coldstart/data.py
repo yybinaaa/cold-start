@@ -125,3 +125,27 @@ def join_cat_trend(items, cat_trend):
     sr = base.merge(sup_rank.rename(columns={"_b": "_k"}), on=["cate_code", "_k"], how="left")
     out["supply_pct"] = sr["r"].values
     return out
+
+
+def join_cat_ratio(items, cat_trend):
+    """ITER-38：类目需求 / 供给比 = log1p(demand_index) − log1p(supply_count)，两者都取 batch = Bk 的当期行
+    （demand_index 只用 batch <= Bk，这里取 = Bk；supply_count 本就是当期口径）。
+
+    supply_count 只做同批相对比较（data_dictionary：只能在同一类目 / 同一批次的相对比较中使用），
+    所以另给 dem_per_sup_pct = 该比值在本批全部类目里的分位。B01 的 demand_index 为空（观测起点），
+    比值与分位都保留缺失，不填 0。
+    """
+    k = batch_num(items["listing_batch"].values).values
+    ct = pd.DataFrame({
+        "cate_code": cat_trend["cate_code"].values,
+        "_k": batch_num(cat_trend["batch"].values).values,
+    })
+    ct["dps"] = (np.log1p(to_num(cat_trend["demand_index"].values).values)
+                 - np.log1p(to_num(cat_trend["supply_count"].values).values))
+    ct["dps_pct"] = ct.groupby("_k")["dps"].rank(pct=True)
+    base = pd.DataFrame({"cate_code": items["cate_code"].values, "_k": k})
+    cur = base.merge(ct, on=["cate_code", "_k"], how="left")
+    out = pd.DataFrame(index=range(len(items)))
+    out["dem_per_sup"] = cur["dps"].values
+    out["dem_per_sup_pct"] = cur["dps_pct"].values
+    return out
