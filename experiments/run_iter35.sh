@@ -9,6 +9,15 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 J=${J:-2}
+
+# xgb3 需要 xgboost。它是官方环境的一部分（2.1.4，见 AGENTS.md）；当前环境没装就自动装同一版本，版本不对就停下。
+# 只在实验脚本里安装：predict.py / coldstart 在终评时不能联网，靠官方环境预装。
+if ! python3 -c "import xgboost" 2>/dev/null; then
+  echo "未安装 xgboost，自动安装 xgboost==2.1.4"
+  python3 -m pip install "xgboost==2.1.4"
+fi
+python3 -c "import sys, xgboost; v = xgboost.__version__; print('xgboost', v); sys.exit(0 if v == '2.1.4' else 1)" \
+  || { echo "[FAIL] xgboost 不是官方环境的 2.1.4，停止" >&2; exit 1; }
 V="python3 -u -W ignore experiments/validate.py --seeds 1,2,3,4,5 --set backend=lightgbm"
 C="--cold-decision-set"
 NOHIST=item,price,attr_text,shop_snapshot,category_trend,batch_context,target_enc
@@ -31,6 +40,12 @@ trap 'rm -f "$CMDS"' EXIT
 } > "$CMDS"
 
 echo "共 $(wc -l < "$CMDS") 个配置（每个 5 种子 × 2 折 × 2 场景），并行 $J"
-xargs -P "$J" -I{} sh -c '{} || { echo "[FAIL] {}" >&2; exit 1; }' < "$CMDS"
+# 某个配置运行出错时其余照常跑完，审计照常输出（缺失的配置会被标出），最后以非零状态退出
+FAILED=0
+xargs -P "$J" -I{} sh -c '{} || { echo "[FAIL] {}" >&2; exit 1; }' < "$CMDS" || FAILED=1
 
 python3 experiments/audit_iter35.py | tee /tmp/iter35_tables.md
+if [ "$FAILED" -ne 0 ]; then
+  echo "[FAIL] 有配置运行出错（见上方 [FAIL] 行），需要 Claude 复核" >&2
+  exit 1
+fi
