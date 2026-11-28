@@ -25,9 +25,34 @@ def _pct(s):
     return rankdata(s, method="average") / float(len(s))
 
 
-def fit_bagged(train, test, aux, cfg, test_hist_lag=0, n_bags=None, with_rank=True):
-    """返回 (P 平均[n,5], 排序模型百分位平均[n] 或 None, backend, 特征列, 排序模型名)。"""
+def _recency_weights(train, cfg):
+    """ITER-35：训练行权重 = decay ** (训练集最晚批次 − 本行批次)；decay = 1 时返回 None（不加权）。"""
+    d = float(cfg.get("sample_weight_decay", 1.0))
+    if d >= 1.0:
+        return None
+    b = batch_num(train["listing_batch"].values).values.astype(float)
+    return np.power(d, np.nanmax(b) - b)
+
+
+def _rank_feature_cfg(c):
+    """ITER-35：LambdaRank 输入用的配置 = 本袋配置 + rank_extra_groups + rank_text_top_values。"""
+    cr = copy.deepcopy(c)
+    cr["feature_groups"] = list(c["feature_groups"]) + [g for g in c.get("rank_extra_groups", [])
+                                                        if g not in c["feature_groups"]]
+    if int(c.get("rank_text_top_values", 0)) > 0:
+        cr["text"]["top_values"] = int(c["rank_text_top_values"])
+    return cr
+
+
+def fit_bagged(train, test, aux, cfg, test_hist_lag=0, n_bags=None, with_rank=True, n_xgb=None):
+    """返回 (P 平均[n,5], 排序模型百分位平均[n] 或 None, backend, 特征列, 排序模型名)。
+
+    n_xgb：额外平均的 XGBoost 五分类个数（ITER-35），默认取 cfg["xgb_bags"]。
+    """
     n_bags = int(cfg["n_bags"] if n_bags is None else n_bags)
+    n_xgb = int(cfg.get("xgb_bags", 0) if n_xgb is None else n_xgb)
+    w_tr = _recency_weights(train, cfg)
+    rank_own = bool(cfg.get("rank_extra_groups")) or int(cfg.get("rank_text_top_values", 0)) > 0
     use_rank = with_rank and cfg["rank_model"] != "none"
     query = None
     if use_rank:
@@ -49,18 +74,28 @@ def fit_bagged(train, test, aux, cfg, test_hist_lag=0, n_bags=None, with_rank=Tr
         c = copy.deepcopy(cfg)
         c["seed"] = int(cfg["seed"]) + 1000 * i
         Xtr, ytr, Xte, cat_cols = build_features(train, test, aux, c, test_hist_lag=test_hist_lag)
-        P, backend, _ = fit_predict_proba(Xtr, ytr, Xte, cat_cols, c)
+        P, backend, _ = fit_predict_proba(Xtr, ytr, Xte, cat_cols, c, sample_weight=w_tr)
         Ps.append(P)
         if use_rank:
-            Xtr_r, Xte_r = Xtr, Xte
-            pc = [col for col in PRICE_NUM_COLS if col in Xtr.columns] if mask_tr is not None else []
+            Xtr_r, Xte_r, cat_r = Xtr, Xte, cat_cols
+            if rank_own:  # ITER-35：排序专用特征；五分类的输入不变
+                Xtr_r, _, Xte_r, cat_r = build_features(train, test, aux, _rank_feature_cfg(c),
+                                                        test_hist_lag=test_hist_lag)
+            pc = [col for col in PRICE_NUM_COLS if col in Xtr_r.columns] if mask_tr is not None else []
             if pc:  # 价格组或价格列被去掉时无需置空（ITER-18 的消融）
-                Xtr_r, Xte_r = Xtr.copy(), Xte.copy()
+                Xtr_r, Xte_r = Xtr_r.copy(), Xte_r.copy()
                 Xtr_r.loc[mask_tr, pc] = np.nan
                 Xte_r.loc[mask_te, pc] = np.nan
-            s, rank_used = fit_predict_rank(Xtr_r, ytr, Xte_r, cat_cols, c, query)
+            s, rank_used = fit_predict_rank(Xtr_r, ytr, Xte_r, cat_r, c, query, sample_weight=w_tr)
             Rs.append(_pct(s))
         cols = list(Xtr.columns)
+    for j in range(n_xgb):
+        # ITER-35：额外的 XGBoost 五分类，种子接在 LightGBM 各袋之后
+        c = copy.deepcopy(cfg)
+        c["seed"] = int(cfg["seed"]) + 1000 * (n_bags + j)
+        Xtr, ytr, Xte, cat_cols = build_features(train, test, aux, c, test_hist_lag=test_hist_lag)
+        P, _, _ = fit_predict_proba(Xtr, ytr, Xte, cat_cols, c, sample_weight=w_tr, backend="xgboost")
+        Ps.append(P)
     R = np.mean(Rs, axis=0) if Rs else None
     return np.mean(Ps, axis=0), R, backend, cols, rank_used
 
@@ -92,7 +127,8 @@ def nested_predictions(train, aux, cfg):
         sub_tr = train[fit_mask].reset_index(drop=True)
         sub_te_full = train[b == k].reset_index(drop=True)
         P, _, _, _, _ = fit_bagged(sub_tr, sub_te_full.drop(columns=["tier"]), _truncate_aux(aux, k), sub_cfg,
-                                   test_hist_lag=gap, n_bags=cc["n_bags"], with_rank=False)
+                                   test_hist_lag=gap, n_bags=cc["n_bags"], with_rank=False,
+                                   n_xgb=1 if int(cfg.get("xgb_bags", 0)) > 0 else 0)
         Ps.append(P)
         ys.append(sub_te_full["tier"].map(TIER_TO_Y).values.astype(int))
         segs.append(sub_te_full["fulfillment_mode"].values)
@@ -202,6 +238,18 @@ def run(train, test, aux, cfg, test_hist_lag=0):
             m_cold = float(cdm)
         info["cold_margin"] = float(m_cold)
         dec = np.where(cold_te, decisions_from_proba(P_dec, m_cold), dec)
+    if cfg.get("cold_decision_overrides"):
+        # ITER-35：新店商品（上架时店铺无历史）的决策改用另一套配置的五分类模型（自带嵌套校准）；
+        # 排序分与老店决策不变。新店定义同 no_hist_rows（测试集只有一个批次，不排除"最早一批"）。
+        cfg_c = copy.deepcopy(cfg)
+        cfg_c.update(copy.deepcopy(cfg["cold_decision_overrides"]))
+        cfg_c["cold_decision_overrides"], cfg_c["warm_decision_overrides"] = {}, {}
+        P_c, margin_c, info_c = _decision_proba(train, test, aux, cfg_c, test_hist_lag)
+        cold = no_hist_rows(test, aux, np.full(len(test), test_hist_lag, dtype=float), exclude_first_batch=False)
+        dec = np.where(cold, decisions_from_proba(P_c, margin_c), dec)
+        P_dec = np.where(cold[:, None], P_c, P_dec)
+        info["cold_decision"] = {"n_cold": int(cold.sum()), "overrides": cfg["cold_decision_overrides"],
+                                 "calibration": info_c.get("calibration"), "margin": margin_c}
     if cfg.get("warm_decision_overrides"):
         # ITER-21：老店商品的决策改用另一套配置的五分类模型（自带嵌套校准）；排序分不变，新店决策不变。
         # ITER-32：只对批次间隔 >= warm_decision_min_gap 的商品启用；没有这样的商品时不训练老店模型。

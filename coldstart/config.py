@@ -75,6 +75,18 @@ DEFAULT_CONFIG = {
     #   0 = 一律启用（ITER-30 行为）；2 = 只在隔两批时启用（终评隐藏集 B07 / 验证 hidden 场景），
     #   隔一批（公开集 B06 / 验证 public 场景）时不训练老店模型、沿用主模型决策。
     "warm_decision_min_gap": 2,
+    # ITER-35：模型侧开关（全部默认关闭 = 原行为）
+    #   rank_extra_groups：只加进 LambdaRank 输入的特征组；五分类模型、期望增益与决策逐位不变
+    #   rank_text_top_values：>0 时 LambdaRank 输入另加最高频 k 个属性值的 0/1 列（同 text.top_values）
+    #   sample_weight_decay：训练行权重 = decay ** (训练集最晚批次 − 本行批次)，越新越重；1.0 = 不加权
+    #   cold_decision_overrides：新店商品（上架时店铺无历史）的决策改用这套覆盖项训练的五分类模型
+    #       （自带嵌套校准，用法同 warm_decision_overrides；排序分与老店决策不变）
+    #   xgb_bags：在 n_bags 个 LightGBM 五分类之外再平均几个 XGBoost 五分类（只进概率，不进 LambdaRank）
+    "rank_extra_groups": [],
+    "rank_text_top_values": 0,
+    "sample_weight_decay": 1.0,
+    "cold_decision_overrides": {},
+    "xgb_bags": 0,
     "oof_folds": 5,
     "te_smoothing": 20.0,
     # ITER-15：额外的目标编码键——把"有无站内参照价"（has_price_ref）拼进键里，让各类目在
@@ -194,7 +206,8 @@ def make_config(overrides=None):
     wdo = cfg["warm_decision_overrides"]
     if not isinstance(wdo, dict):
         raise ValueError("warm_decision_overrides 必须是字典，收到 %r" % (wdo,))
-    bad_w = [k for k in wdo if k not in DEFAULT_CONFIG or k in ("warm_decision_overrides", "warm_decision_min_gap")]
+    bad_w = [k for k in wdo if k not in DEFAULT_CONFIG
+             or k in ("warm_decision_overrides", "warm_decision_min_gap", "cold_decision_overrides")]
     if bad_w:
         raise ValueError("warm_decision_overrides 里有未知或不允许的键: %s" % bad_w)
     mg = cfg["warm_decision_min_gap"]
@@ -203,6 +216,28 @@ def make_config(overrides=None):
     if wdo:
         # 覆盖项本身也要合法（取值范围、列名等）；内层显式置空，避免默认值非空时无限递归（ITER-22 F82）
         make_config(dict(copy.deepcopy(wdo), warm_decision_overrides={}))
+    # ITER-35
+    reg = cfg["rank_extra_groups"]
+    if not isinstance(reg, list) or [g for g in reg if g not in FEATURE_GROUPS + OPTIONAL_FEATURE_GROUPS]:
+        raise ValueError("rank_extra_groups 必须是特征组列表，收到 %r" % (reg,))
+    rtv = cfg["rank_text_top_values"]
+    if isinstance(rtv, bool) or not isinstance(rtv, int) or not 0 <= rtv <= 300:
+        raise ValueError("rank_text_top_values 必须是 0–300 的整数，收到 %r" % (rtv,))
+    swd = cfg["sample_weight_decay"]
+    if isinstance(swd, bool) or not isinstance(swd, (int, float)) or not 0.0 < float(swd) <= 1.0:
+        raise ValueError("sample_weight_decay 必须在 (0, 1]，收到 %r" % (swd,))
+    xb = cfg["xgb_bags"]
+    if isinstance(xb, bool) or not isinstance(xb, int) or xb < 0:
+        raise ValueError("xgb_bags 必须是 >= 0 的整数，收到 %r" % (xb,))
+    cdo = cfg["cold_decision_overrides"]
+    if not isinstance(cdo, dict):
+        raise ValueError("cold_decision_overrides 必须是字典，收到 %r" % (cdo,))
+    bad_c = [k for k in cdo if k not in DEFAULT_CONFIG
+             or k in ("warm_decision_overrides", "warm_decision_min_gap", "cold_decision_overrides")]
+    if bad_c:
+        raise ValueError("cold_decision_overrides 里有未知或不允许的键: %s" % bad_c)
+    if cdo:
+        make_config(dict(copy.deepcopy(cdo), warm_decision_overrides={}, cold_decision_overrides={}))
     bad_te = [k for k in cfg["te_extra_keys"] if k not in TE_EXTRA_KEYS]
     if not isinstance(cfg["te_extra_keys"], list) or bad_te:
         raise ValueError("te_extra_keys 必须是 %s 中的列表，收到 %r" % (TE_EXTRA_KEYS, cfg["te_extra_keys"]))
