@@ -5,7 +5,8 @@
    - _both 与同名 _main：public 单元全部指标逐值相同（老店决策模型只在批次间隔 >= 2 时启用）；
      hidden 单元排序类指标（ndcg_* / auc_* / per_group）与主模型校准逐值相同（老店模型只改决策）；
    - _main 的 hidden 单元：老店决策模型的校准、阈值、件数与 ref 逐值相同（覆盖项替换了特征组，新列进不去）；
-   - _both 的 hidden 单元：老店决策模型的校准与 ref 不同（新列确实进了老店模型）。
+   - _both 的 hidden 单元：老店决策模型已启用，且老店决策指标与 _main 不同（新列确实进了老店模型）。
+     （PR #89 复核修正：原先比较校准参数，hidden·B04 的校准只用全缺新列的 B01 拟合，会误报。）
 2. 判定：对 ITER38_ref 按 §1.3 配对五种子（下限 0.001），附四个场景折、四个单项指标与耗时。
 缺失的结果文件标为 [缺失]，其余照常输出。
 """
@@ -25,6 +26,7 @@ SKIP = {"seconds", "run_info"}
 CONFIGS = ("raw_main", "raw_both", "all_main", "all_both")
 SCORE_KEYS = ("ndcg_strat", "ndcg_cold", "ndcg_part", "auc_sa", "auc_sa_cold", "auc_sa_warm", "per_group")
 METRICS = ("ndcg_strat", "ndcg_cold", "dec_sub_warm", "dec_sub_cold")
+WARM_DEC = ("dec_sub_warm", "allow_rate_warm", "avg_loss_warm")
 
 
 def load(tag):
@@ -67,16 +69,19 @@ def main():
                 if bt[k]["run_info"].get(x) != mn[k]["run_info"].get(x):
                     bad.append("%s_both vs %s_main %s 主模型 %s" % (v, v, k, x))
             if k[1] == "hidden":
-                wb, wr = bt[k]["run_info"]["warm_decision"], ref[k]["run_info"]["warm_decision"]
-                if not wb.get("applied") or wb.get("calibration") == wr.get("calibration"):
-                    bad.append("%s_both %s 老店决策模型未启用或与 ref 相同（新列没进老店模型？）" % (v, k))
+                # 修正（PR #89 复核）：原先用"老店校准参数与 ref 不同"判断新列是否进了老店模型。hidden·B04 的
+                # 嵌套校准只用 B01 拟合、B02 取校准预测，而 B01 的 demand_index 全缺 → 新列全缺 → 校准模型与 ref
+                # 相同，属于误报。改为：主模型与 _main 逐值相同的前提下，老店决策指标与 _main 不同。
+                wb = bt[k]["run_info"]["warm_decision"]
+                if not wb.get("applied") or all(bt[k][x] == mn[k][x] for x in WARM_DEC):
+                    bad.append("%s_both %s 老店决策模型未启用或决策与 _main 相同（新列没进老店模型？）" % (v, k))
     if bad:
         print("[FAIL] 核对不通过（%d 处），需要 Claude 复核：" % len(bad))
         for b in bad[:30]:
             print("  " + b)
         sys.exit(1)
     print("[OK] ref = ITER37_ref（逐值）；_both 与 _main 的 public 单元与排序指标逐值相同；"
-          "_main 的老店模型 = ref；_both 的老店模型用上了新列")
+          "_main 的老店模型 = ref；_both 的老店决策与 _main 不同（用上了新列）")
 
     print("\n| 配置 | 综合分 | 配对 Δ ± σ | 门槛 | 正向种子 | hidden Δ | 判定 |")
     print("|---|---:|---:|---:|---:|---:|---|")
