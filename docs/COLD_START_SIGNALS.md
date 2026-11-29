@@ -80,7 +80,7 @@ ITER-36 将 XGBoost 只用于排序分，新店 NDCG **+0.003163（4/5）**，�
 
 ## 类目需求／供给比（ITER-38）
 
-以同一批次行的 `log1p(demand_index) − log1p(supply_count)` 和两种同批分位为候选。完整加入主模型的 `all_main` 复算综合 **−0.003275（1/5）**，hidden B04 **−0.013011**、B05 **+0.005251**。四组候选的综合均值都低于基准。官方审计在 hidden B04 的老店校准比较处停止，当前默认沿用 ITER-36。详见 [ITER-38 实验台账](ITERATION_LOG.md#iter-38--类目需求供给比)。
+以同一批次行的 `log1p(demand_index) − log1p(supply_count)` 和两种同批分位为候选。完整加入主模型的 `all_main` 复算综合 **−0.003275（1/5）**，hidden B04 **−0.013011**、B05 **+0.005251**。四组候选的综合均值都低于基准（−0.003275 至 −0.006026），均判持平；public 两折全部为负，分层 NDCG 四组均下降。纪要提示的 supply_count 相对比较，已有的 `ct_log_supply` / `ct_supply_pct` 已经覆盖，比值没有增量，当前默认沿用 ITER-36。详见 [ITER-38 实验台账](ITERATION_LOG.md#iter-38--类目需求供给比)。
 
 ## 新店放行阈值（ITER-27）
 
