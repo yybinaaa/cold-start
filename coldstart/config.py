@@ -154,6 +154,8 @@ DEFAULT_CONFIG = {
     #   新店的排序分 = rank_weight_cold·百分位(LambdaRank) + (1−rank_weight_cold)·百分位(期望增益)；
     #   依据：LambdaRank 已看不到新店价格数值（ITER-17），期望增益那一半仍看得到（F72/F73）。只影响排序。
     "rank_weight_cold": None,
+    # ITER-39: historical attribute neighbors can supplement either output.
+    "item_to_item": {"rank_weight": 0.0, "decision_weight": 0.0},
     # ITER-25：新店商品单独的放行阈值。None = 与全局 decision_margin 相同；数值 = 固定阈值；
     #   "nested" = 在训练集内部嵌套时间预测的新店行上选代价最小的阈值（网格同 calib.margin_lo/hi/step）。
     #   放行条件：E[驳回代价] − E[放行代价] ≥ 阈值；正值更严格。只影响新店决策。
@@ -276,6 +278,9 @@ def make_config(overrides=None):
         raise ValueError("text.analyzer=%r 不在 token / char / token_char 中" % cfg["text"]["analyzer"])
     if not 0.0 <= float(cfg["rank_weight"]) <= 1.0:
         raise ValueError("rank_weight 必须在 [0, 1]")
+    for key, weight in cfg["item_to_item"].items():
+        if not 0.0 <= float(weight) <= 1.0:
+            raise ValueError("item_to_item.%s 必须在 [0, 1]" % key)
     rwc = cfg["rank_weight_cold"]
     if rwc is not None and not (isinstance(rwc, (int, float)) and 0.0 <= float(rwc) <= 1.0):
         raise ValueError("rank_weight_cold 必须是 None 或 [0, 1] 内的数，收到 %r" % (rwc,))

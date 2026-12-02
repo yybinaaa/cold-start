@@ -265,6 +265,8 @@ def main():
                         run_info["warm_decision"] = {k: info["warm_decision"].get(k)
                                                      for k in ("n_warm", "calibration", "margin",
                                                                "applied", "n_applied", "min_gap", "max_gap")}
+                    if "item_to_item" in info:
+                        run_info["item_to_item"] = info["item_to_item"]
                 secs = time.time() - t0
                 m = official_metrics(pred, truth, test, train)
                 m.update({"seed": seed, "scenario": sc, "val_batch": vb, "n_train": len(train),

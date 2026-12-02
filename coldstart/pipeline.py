@@ -18,6 +18,7 @@ from .data import TIERS, batch_num
 from .decision import decision_gap, decisions_from_proba, scores_from_proba
 from .features import PRICE_NUM_COLS, TIER_TO_Y, build_features, no_hist_rows
 from .model import fit_predict_proba, fit_predict_rank
+from .neighbors import blend_rank, item_to_item
 
 
 def _pct(s):
@@ -239,16 +240,15 @@ def run(train, test, aux, cfg, test_hist_lag=0):
     P_score = P_mix if xgb_score else (P_dec if cfg["calib"]["apply_to_score"] else P)
     pred = pd.DataFrame({"item_id": test["item_id"].values})
     if R is None:
-        pred["score"] = np.round(scores_from_proba(P_score), 6)
+        score = scores_from_proba(P_score)
     else:
         # 排序模型与期望增益按百分位混合（两者尺度不可比，只用顺序）
         w = float(cfg["rank_weight"])
         if cfg.get("rank_weight_cold") is not None:
             # ITER-25：新店商品用单独的权重；百分位仍在全体测试商品上计算，新老店分数可比
             w = np.where(cold_te, float(cfg["rank_weight_cold"]), w)
-        mixed = w * R + (1.0 - w) * _pct(scores_from_proba(P_score))
-        pred["score"] = np.round(mixed, 6)
-    dec = decisions_from_proba(P_dec, margin)
+        score = w * R + (1.0 - w) * _pct(scores_from_proba(P_score))
+    margins = np.full(len(test), margin)
     cdm = cfg.get("cold_decision_margin")
     if cdm is not None:
         # ITER-25：新店商品单独的放行阈值；老店决策不变
@@ -267,7 +267,7 @@ def run(train, test, aux, cfg, test_hist_lag=0):
         else:
             m_cold = float(cdm)
         info["cold_margin"] = float(m_cold)
-        dec = np.where(cold_te, decisions_from_proba(P_dec, m_cold), dec)
+        margins[cold_te] = m_cold
     if cfg.get("cold_decision_overrides"):
         # ITER-35：新店商品（上架时店铺无历史）的决策改用另一套配置的五分类模型（自带嵌套校准）；
         # 排序分与老店决策不变。新店定义同 no_hist_rows（测试集只有一个批次，不排除"最早一批"）。
@@ -276,7 +276,7 @@ def run(train, test, aux, cfg, test_hist_lag=0):
         cfg_c["cold_decision_overrides"], cfg_c["warm_decision_overrides"] = {}, {}
         P_c, margin_c, info_c = _decision_proba(train, test, aux, cfg_c, test_hist_lag)
         cold = no_hist_rows(test, aux, np.full(len(test), test_hist_lag, dtype=float), exclude_first_batch=False)
-        dec = np.where(cold, decisions_from_proba(P_c, margin_c), dec)
+        margins[cold] = margin_c
         P_dec = np.where(cold[:, None], P_c, P_dec)
         info["cold_decision"] = {"n_cold": int(cold.sum()), "overrides": cfg["cold_decision_overrides"],
                                  "calibration": info_c.get("calibration"), "margin": margin_c}
@@ -298,12 +298,26 @@ def run(train, test, aux, cfg, test_hist_lag=0):
             warm = ~no_hist_rows(test, aux, np.full(len(test), test_hist_lag, dtype=float),
                                  exclude_first_batch=False)
             sel = warm & on
-            dec_w = decisions_from_proba(P_w, margin_w)
-            dec = np.where(sel, dec_w, dec)
+            margins[sel] = margin_w
             P_dec = np.where(sel[:, None], P_w, P_dec)
             info["warm_decision"].update({"n_warm": int(warm.sum()), "n_applied": int(sel.sum()),
                                           "calibration": info_w.get("calibration"), "margin": margin_w})
-    pred["decision"] = dec
+    ic = cfg["item_to_item"]
+    rank_weight, decision_weight = float(ic["rank_weight"]), float(ic["decision_weight"])
+    if rank_weight > 0.0 or decision_weight > 0.0:
+        votes, strength = item_to_item(train, test)
+        covered = strength > 0
+        cold_store = ~test["shop_id"].isin(train["shop_id"]).values
+        if rank_weight > 0.0 and covered.any():
+            score = blend_rank(score, votes, rank_weight * strength)
+        if decision_weight > 0.0:
+            mix = decision_weight * strength[:, None]
+            P_dec = P_dec + mix * (votes - P_dec)
+        info["item_to_item"] = {"n_covered": int(covered.sum()),
+                                "n_covered_cold": int((covered & cold_store).sum()),
+                                "mean_strength_covered": float(strength[covered].mean()) if covered.any() else 0.0}
+    pred["score"] = np.round(score, 6)
+    pred["decision"] = decisions_from_proba(P_dec, margins)
     for j, t in enumerate(TIERS):
         pred["p_" + t] = P_dec[:, j]
     pred["gap"] = decision_gap(P_dec)
