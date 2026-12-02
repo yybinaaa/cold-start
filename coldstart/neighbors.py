@@ -64,12 +64,14 @@ def _tier_votes(similarity, tiers, k=32):
     return np.bincount(tiers[order], weights=weights[order], minlength=len(TIERS))
 
 
-def blend_rank(scores, votes, strength):
-    """Map the neighbor ranking to the score distribution of covered items."""
+def blend_rank(scores, votes, strength, batches):
+    """Map each batch's neighbor ranking to its covered items' score distribution."""
     covered = strength > 0
     scores = scores.copy()
-    current = scores[covered]
-    ranks = rankdata(scores_from_proba(votes[covered]), method="average") - 1.0
-    target = np.interp(ranks, np.arange(len(current)), np.sort(current))
-    scores[covered] = current + strength[covered] * (target - current)
+    for batch in np.unique(batches[covered]):
+        rows = covered & (batches == batch)
+        current = scores[rows]
+        ranks = rankdata(scores_from_proba(votes[rows]), method="average") - 1.0
+        target = np.interp(ranks, np.arange(len(current)), np.sort(current))
+        scores[rows] = current + strength[rows] * (target - current)
     return scores

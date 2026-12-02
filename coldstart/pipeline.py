@@ -309,7 +309,7 @@ def run(train, test, aux, cfg, test_hist_lag=0):
         covered = strength > 0
         cold_store = ~test["shop_id"].isin(train["shop_id"]).values
         if rank_weight > 0.0 and covered.any():
-            score = blend_rank(score, votes, rank_weight * strength)
+            score = blend_rank(score, votes, rank_weight * strength, test["listing_batch"].values)
         if decision_weight > 0.0:
             mix = decision_weight * strength[:, None]
             P_dec = P_dec + mix * (votes - P_dec)
