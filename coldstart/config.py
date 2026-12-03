@@ -168,6 +168,13 @@ DEFAULT_CONFIG = {
     #   新店的排序分 = rank_weight_cold·百分位(LambdaRank) + (1−rank_weight_cold)·百分位(期望增益)；
     #   依据：LambdaRank 已看不到新店价格数值（ITER-17），期望增益那一半仍看得到（F72/F73）。只影响排序。
     "rank_weight_cold": None,
+    # ITER-40：先验偏移、有序概率、增益回归、直接代价模型。
+    "label_shift": {"mode": "none", "source_prior": "nested", "shrink": 1.0,
+                    "apply_to_score": False, "max_iter": 100, "tol": 1e-6},
+    "ord_bags": 0,
+    "ord_dec": False,
+    "reg_score_weight": 0.0,
+    "cs_decision": {"mode": "none", "scope": "all", "threshold": "fixed", "bags": 3},
     # ITER-25：新店商品单独的放行阈值。None = 与全局 decision_margin 相同；数值 = 固定阈值；
     #   "nested" = 在训练集内部嵌套时间预测的新店行上选代价最小的阈值（网格同 calib.margin_lo/hi/step）。
     #   放行条件：E[驳回代价] − E[放行代价] ≥ 阈值；正值更严格。只影响新店决策。
@@ -298,6 +305,32 @@ def make_config(overrides=None):
         raise ValueError("cold_decision_margin 必须是 None、数值或 \"nested\"，收到 %r" % (cdm,))
     if cfg["rank"]["query"] not in ("batch_cate", "batch"):
         raise ValueError("rank.query=%r 不在 batch_cate / batch 中" % cfg["rank"]["query"])
+    ls, cs = cfg["label_shift"], cfg["cs_decision"]
+    for name, settings in (("label_shift", ls), ("cs_decision", cs)):
+        if not isinstance(settings, dict) or settings.keys() != DEFAULT_CONFIG[name].keys():
+            raise ValueError("%s 必须包含 %s" % (name, sorted(DEFAULT_CONFIG[name])))
+    for key, value, choices in (
+        ("label_shift.mode", ls["mode"], ("none", "global", "segment")),
+        ("label_shift.source_prior", ls["source_prior"], ("nested", "train")),
+        ("cs_decision.mode", cs["mode"], ("none", "binary", "reg")),
+        ("cs_decision.scope", cs["scope"], ("all", "cold")),
+        ("cs_decision.threshold", cs["threshold"], ("fixed", "nested")),
+    ):
+        if value not in choices:
+            raise ValueError("%s=%r 不在可选值 %s 中" % (key, value, choices))
+    for key, value, minimum in (("ord_bags", cfg["ord_bags"], 0), ("label_shift.max_iter", ls["max_iter"], 1),
+                                ("cs_decision.bags", cs["bags"], 1)):
+        if type(value) is not int or value < minimum:
+            raise ValueError("%s 必须是 >= %d 的整数" % (key, minimum))
+    for key, value in (("label_shift.shrink", ls["shrink"]), ("reg_score_weight", cfg["reg_score_weight"])):
+        if type(value) not in (float, int) or not 0.0 <= value <= 1.0:
+            raise ValueError("%s 必须在 [0, 1]" % key)
+    if type(ls["tol"]) not in (float, int) or not 0.0 < ls["tol"] < float("inf"):
+        raise ValueError("label_shift.tol 必须是有限的正数")
+    if not isinstance(cfg["ord_dec"], bool) or not isinstance(ls["apply_to_score"], bool):
+        raise ValueError("ord_dec / label_shift.apply_to_score 必须是 true / false")
+    if cfg["ord_dec"] and cfg["ord_bags"] == 0:
+        raise ValueError("ord_dec 要求 ord_bags > 0")
     for key, choices in (
         ("s2s_vec", ("snap", "mix")), ("s2s_output", ("mean", "tiers")), ("s2s_scope", ("all", "cold")),
         ("knn_mode", ("time", "oof")), ("st_variant", ("lab", "hist", "all")), ("st_key", ("k2", "k1")),
