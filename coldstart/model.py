@@ -6,6 +6,7 @@
 import numpy as np
 
 from .data import TIERS
+from .decision import ALLOW_VEC, GAIN_VEC, REJECT_VEC
 
 
 def resolve_backend(name):
@@ -20,6 +21,15 @@ def resolve_backend(name):
             if name == "lightgbm":
                 raise
     return "sklearn"
+
+
+def _lgbm_classifier_params(cfg):
+    g = cfg["gbdt"]
+    return dict(n_estimators=g["n_estimators"], learning_rate=g["learning_rate"],
+                num_leaves=g["num_leaves"], min_child_samples=g["min_child_samples"],
+                subsample=g["subsample"], subsample_freq=1, colsample_bytree=g["colsample_bytree"],
+                reg_lambda=g["reg_lambda"], random_state=cfg["seed"], n_jobs=cfg["n_threads"],
+                deterministic=True, force_row_wise=True, verbose=-1)
 
 
 def fit_predict_proba(Xtr, ytr, Xte, cat_cols, cfg, sample_weight=None, backend=None):
@@ -37,22 +47,7 @@ def fit_predict_proba(Xtr, ytr, Xte, cat_cols, cfg, sample_weight=None, backend=
     cols = list(Xtr.columns)
     if backend == "lightgbm":
         import lightgbm as lgb
-        model = lgb.LGBMClassifier(
-            objective="multiclass",
-            n_estimators=g["n_estimators"],
-            learning_rate=g["learning_rate"],
-            num_leaves=g["num_leaves"],
-            min_child_samples=g["min_child_samples"],
-            subsample=g["subsample"],
-            subsample_freq=1,
-            colsample_bytree=g["colsample_bytree"],
-            reg_lambda=g["reg_lambda"],
-            random_state=seed,
-            n_jobs=cfg["n_threads"],
-            deterministic=True,
-            force_row_wise=True,
-            verbose=-1,
-        )
+        model = lgb.LGBMClassifier(objective="multiclass", **_lgbm_classifier_params(cfg))
         model.fit(Xtr, ytr, sample_weight=sample_weight, categorical_feature=[c for c in cat_cols if c in cols])
         P = model.predict_proba(Xte)
         classes = model.classes_
@@ -93,6 +88,49 @@ def fit_predict_proba(Xtr, ytr, Xte, cat_cols, cfg, sample_weight=None, backend=
     full = np.zeros((len(Xte), len(TIERS)))
     full[:, classes] = P
     return full, backend, model
+
+
+def _predict_lgbm_target(Xtr, y, Xte, cats, cfg, weights, binary=False):
+    import lightgbm as lgb
+
+    keep = Xtr.columns[Xtr.notna().any()]
+    if binary and np.unique(y).size == 1:
+        return np.full(len(Xte), float(y[0]))
+    params = _lgbm_classifier_params(cfg)
+    model = lgb.LGBMClassifier(objective="binary", **params) if binary else lgb.LGBMRegressor(
+        objective="regression", **params)
+    model.fit(Xtr[keep], y, sample_weight=weights, categorical_feature=[c for c in cats if c in keep])
+    return model.predict_proba(Xte[keep])[:, 1] if binary else model.predict(Xte[keep])
+
+
+def fit_predict_cumulative(Xtr, y, Xte, cats, cfg, weights):
+    """Predict the four exceedance probabilities in order S, ≥A, ≥B, ≥C."""
+    return np.column_stack([_predict_lgbm_target(Xtr, y <= threshold, Xte, cats, cfg, weights, binary=True)
+                            for threshold in range(len(TIERS) - 1)])
+
+
+def ordinal_proba(cumulative):
+    """Project averaged exceedances to monotone order and recover the five tiers."""
+    adjusted = np.maximum.accumulate(cumulative, axis=1)
+    proba = np.clip(np.diff(adjusted, axis=1, prepend=0.0, append=1.0), 0.0, 1.0)
+    return proba / proba.sum(axis=1, keepdims=True)
+
+
+def fit_predict_gain(Xtr, y, Xte, cats, cfg, weights):
+    return _predict_lgbm_target(Xtr, GAIN_VEC[y], Xte, cats, cfg, weights)
+
+
+def fit_predict_cost(Xtr, y, Xte, cats, cfg, weights):
+    delta = REJECT_VEC[y] - ALLOW_VEC[y]
+    if cfg["cs_decision"]["mode"] == "reg":
+        return _predict_lgbm_target(Xtr, delta, Xte, cats, cfg, weights)
+    use = delta != 0.0
+    if not use.any():
+        return np.full(len(Xte), 0.5)
+    cost_weights = np.abs(delta[use])
+    if weights is not None:
+        cost_weights *= weights[use]
+    return _predict_lgbm_target(Xtr.iloc[use], delta[use] > 0.0, Xte, cats, cfg, cost_weights, binary=True)
 
 
 # 相关度标签：S=4, A=3, B=2, C=1, D=0；label_gain 与评分口径的增益 15/7/3/1/0 一致

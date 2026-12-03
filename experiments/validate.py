@@ -43,6 +43,7 @@ import evaluate as ev  # noqa: E402  官方口径
 from coldstart import pipeline  # noqa: E402
 from coldstart.config import FEATURE_GROUPS, OPTIONAL_FEATURE_GROUPS, make_config  # noqa: E402
 from coldstart.data import GAIN, TIERS, batch_name, batch_num, load_package  # noqa: E402
+from coldstart.features import TIER_TO_Y, no_hist_rows  # noqa: E402
 
 SCENARIO_WEIGHT = {"public": 0.3, "hidden": 0.7}
 
@@ -168,6 +169,86 @@ def parse_set(items):
     return out
 
 
+def label_shift_diagnostics(report, truth, test, aux, lag):
+    """Compare estimated priors with validation labels after prediction."""
+    y = np.array([TIER_TO_Y[truth[item]] for item in test["item_id"]])
+    if any("cold" in part or "warm" in part for part in report.values()):
+        cold = no_hist_rows(test, aux, np.full(len(test), lag, dtype=float), exclude_first_batch=False)
+        segments = np.where(cold, "cold", "warm")
+    else:
+        segments = np.full(len(test), "global")
+    batches = test["listing_batch"].values
+    details = {}
+    target_l1, source_l1 = 0.0, 0.0
+    for batch, parts in report.items():
+        details[batch] = {}
+        for segment, est in parts.items():
+            mask = (batches == batch) & (segments == segment)
+            n = int(mask.sum())
+            if n != est["n"] or n == 0:
+                raise ValueError("label_shift segment size mismatch: %s / %s" % (batch, segment))
+            observed = np.bincount(y[mask], minlength=len(TIERS)) / n
+            lt = float(np.abs(observed - est["target_prior"]).sum())
+            ls = float(np.abs(observed - est["source_prior"]).sum())
+            details[batch][segment] = dict(est, target_l1=lt, source_l1=ls, observed_prior=observed.tolist())
+            target_l1 += lt * n
+            source_l1 += ls * n
+    return {"batches": details, "target_l1": target_l1 / len(y), "source_l1": source_l1 / len(y)}
+
+
+def evaluate_split(pkg, method, cfg, seed, scenario, batch):
+    train, test, truth, aux, lag = make_split(pkg, batch, scenario)
+    t0 = time.time()
+    backend, run_info = None, {}
+    if method == "floor":
+        pred = predict_floor(test)
+    elif method == "cate_prior":
+        pred = predict_cate_prior(train, test)
+    else:
+        pred, info = pipeline.run(train, test, aux, cfg, test_hist_lag=lag)
+        backend = info["backend"]
+        run_info = {"margin": info["margin"], "calibration": info["calibration"],
+                    "nested_batches": info["nested_batches"], "margin_stats": info.get("margin_stats")}
+        for key in ("n_cold", "cold_margin", "cold_margin_stats", "cs_decision"):
+            if key in info:
+                run_info[key] = info[key]
+        if "cold_decision" in info:
+            run_info["cold_decision"] = {k: info["cold_decision"].get(k)
+                                         for k in ("n_cold", "calibration", "margin")}
+        if "warm_decision" in info:
+            run_info["warm_decision"] = {k: info["warm_decision"].get(k)
+                                         for k in ("n_warm", "calibration", "margin", "applied",
+                                                   "n_applied", "min_gap", "max_gap")}
+    secs = time.time() - t0
+    if method == "model" and "label_shift" in info:
+        run_info["label_shift"] = label_shift_diagnostics(info["label_shift"], truth, test, aux, lag)
+    m = official_metrics(pred, truth, test, train)
+    m.update({"seed": seed, "scenario": scenario, "val_batch": batch, "n_train": len(train),
+              "seconds": round(secs, 1), "run_info": run_info})
+    return m, pred, backend
+
+
+def summarize_results(results, scenarios, seeds):
+    """Use the official scenario weights and average within scenario over folds and seeds."""
+    summary = {}
+    keys = ["total", "ndcg_part", "ndcg_strat", "ndcg_cold", "dec_score", "dec_raw", "auc_sa", "auc_sa_cold"]
+    for sc in scenarios:
+        rs = [r for r in results if r["scenario"] == sc]
+        summary[sc] = {k: float(np.mean([r[k] for r in rs if r[k] is not None])) for k in keys}
+    if all(s in summary for s in SCENARIO_WEIGHT):
+        summary["combined_total"] = sum(SCENARIO_WEIGHT[s] * summary[s]["total"] for s in SCENARIO_WEIGHT)
+        by_seed = {}
+        for seed in seeds:
+            by_seed[str(seed)] = sum(
+                SCENARIO_WEIGHT[s] * float(np.mean([r["total"] for r in results
+                                                    if r["seed"] == seed and r["scenario"] == s]))
+                for s in SCENARIO_WEIGHT)
+        summary["combined_by_seed"] = by_seed
+        if len(seeds) > 1:
+            summary["combined_seed_std"] = float(np.std(list(by_seed.values()), ddof=1))
+    return summary
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--tag", required=True, help="实验名，建议 ITERxx_简述，结果写到 experiments/results/<tag>.json")
@@ -242,62 +323,21 @@ def main():
         cfg_s = make_config(dict(overrides, seed=seed)) if a.method == "model" else cfg
         for sc in scenarios:
             for vb in folds:
-                train, test, truth, aux, lag = make_split(pkg, vb, sc)
-                t0 = time.time()
-                run_info = {}
-                if a.method == "floor":
-                    pred = predict_floor(test)
-                elif a.method == "cate_prior":
-                    pred = predict_cate_prior(train, test)
-                else:
-                    pred, info = pipeline.run(train, test, aux, cfg_s, test_hist_lag=lag)
-                    backend = info["backend"]
-                    run_info = {"margin": info["margin"], "calibration": info["calibration"],
-                                "nested_batches": info["nested_batches"],
-                                "margin_stats": info.get("margin_stats")}
-                    for k in ("n_cold", "cold_margin", "cold_margin_stats"):  # ITER-25 开关打开时才有
-                        if k in info:
-                            run_info[k] = info[k]
-                    if "cold_decision" in info:  # ITER-35
-                        run_info["cold_decision"] = {k: info["cold_decision"].get(k)
-                                                     for k in ("n_cold", "calibration", "margin")}
-                    if "warm_decision" in info:  # ITER-31：老店决策模型的校准与阈值（只记录，不影响结果）
-                        run_info["warm_decision"] = {k: info["warm_decision"].get(k)
-                                                     for k in ("n_warm", "calibration", "margin",
-                                                               "applied", "n_applied", "min_gap", "max_gap")}
-                secs = time.time() - t0
-                m = official_metrics(pred, truth, test, train)
-                m.update({"seed": seed, "scenario": sc, "val_batch": vb, "n_train": len(train),
-                          "seconds": round(secs, 1), "run_info": run_info})
+                m, pred, backend = evaluate_split(pkg, a.method, cfg_s, seed, sc, vb)
+                run_info = m["run_info"]
                 results.append(m)
                 print("[seed %d %s %s] total=%+.4f ndcg_part=%+.4f (strat %+.4f / cold %+.4f) dec=%+.4f "
                       "(raw %+.4f, allow %.2f, margin %+.2f) auc_sa=%.3f/%s cold  %.1fs"
                       % (seed, sc, vb, m["total"], m["ndcg_part"], m["ndcg_strat"], m["ndcg_cold"],
                          m["dec_score"], m["dec_raw"], m["allow_rate"], run_info.get("margin", 0.0),
                          m["auc_sa"] or float("nan"),
-                         "%.3f" % m["auc_sa_cold"] if m["auc_sa_cold"] is not None else "-", secs))
+                         "%.3f" % m["auc_sa_cold"] if m["auc_sa_cold"] is not None else "-", m["seconds"]))
                 if a.save_pred:
                     os.makedirs(os.path.join(ROOT, "experiments", "preds"), exist_ok=True)
                     pred.to_csv(os.path.join(ROOT, "experiments", "preds",
                                              "%s_s%d_%s_%s.csv" % (a.tag, seed, sc, vb)), index=False)
 
-    # 汇总：每个场景跨折（与种子）平均；combined = 0.3 public + 0.7 hidden（与两榜权重一致）
-    summary = {}
-    keys = ["total", "ndcg_part", "ndcg_strat", "ndcg_cold", "dec_score", "dec_raw", "auc_sa", "auc_sa_cold"]
-    for sc in scenarios:
-        rs = [r for r in results if r["scenario"] == sc]
-        summary[sc] = {k: float(np.mean([r[k] for r in rs if r[k] is not None])) for k in keys}
-    if all(s in summary for s in SCENARIO_WEIGHT):
-        summary["combined_total"] = sum(SCENARIO_WEIGHT[s] * summary[s]["total"] for s in SCENARIO_WEIGHT)
-        by_seed = {}
-        for seed in seeds:
-            by_seed[str(seed)] = sum(
-                SCENARIO_WEIGHT[s] * float(np.mean([r["total"] for r in results
-                                                    if r["seed"] == seed and r["scenario"] == s]))
-                for s in SCENARIO_WEIGHT)
-        summary["combined_by_seed"] = by_seed
-        if len(seeds) > 1:
-            summary["combined_seed_std"] = float(np.std(list(by_seed.values()), ddof=1))
+    summary = summarize_results(results, scenarios, seeds)
 
     out = {
         "tag": a.tag, "method": a.method, "time": datetime.datetime.now().isoformat(timespec="seconds"),

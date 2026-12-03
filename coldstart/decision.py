@@ -24,3 +24,42 @@ def decision_gap(P):
 
 def decisions_from_proba(P, margin=0.0):
     return np.where(decision_gap(P) >= margin, "放行", "驳回")
+
+
+def label_shift_proba(P, source_prior, shrink=1.0, max_iter=100, tol=1e-6):
+    """Estimate a target prior from an unlabeled batch and reweight its posteriors."""
+    source = np.maximum(np.asarray(source_prior, dtype=float), 1e-12)
+    source /= source.sum()
+
+    def reweight(prior):
+        adjusted = P * (prior / source)
+        return adjusted / adjusted.sum(axis=1, keepdims=True)
+
+    target = source.copy()
+    for step in range(1, max_iter + 1):
+        updated = reweight(target).mean(axis=0)
+        change = np.max(np.abs(updated - target))
+        target = updated
+        if change < tol:
+            break
+    if shrink == 0.0:
+        adjusted = P
+    elif shrink == 1.0:
+        adjusted = reweight(target)
+    else:
+        prior = source ** (1.0 - shrink) * target ** shrink
+        adjusted = reweight(prior / prior.sum())
+    return adjusted, {"source_prior": source.tolist(), "target_prior": target.tolist(), "iterations": step}
+
+
+def select_cost_threshold(scores, y, fixed):
+    """Find the minimum-cost cutoff on labeled, time-nested predictions."""
+    order = np.argsort(scores, kind="stable")
+    scores = np.asarray(scores)[order]
+    tiers = np.asarray(y)[order]
+    delta = REJECT_VEC[tiers] - ALLOW_VEC[tiers]
+    costs = np.r_[0.0, np.cumsum(delta)]
+    thresholds = np.r_[np.unique(scores), np.nextafter(scores[-1], np.inf), fixed]
+    losses = costs[np.searchsorted(scores, thresholds, side="left")]
+    best = thresholds[losses == losses.min()]
+    return float(best[np.argmin(np.abs(best - fixed))])

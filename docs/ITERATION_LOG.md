@@ -4046,6 +4046,37 @@ J=4 bash experiments/run_iter38.sh
 
 ---
 
+### ITER-40 · 先验偏移、有序档位与代价敏感直接决策
+
+- **日期**：2026-12-03
+- **执行**：Codex
+- **Issue / 分支**：[#98](https://github.com/yybinaaa/cold-start/issues/98) / `iter-40/decision-ordinal`
+- **环境**：Python 3.9.6、numpy 1.26.4、pandas 2.2.3、scipy 1.13.1、scikit-learn 1.5.2、LightGBM 4.5.0、XGBoost 2.1.4。主后端 `lightgbm`。
+
+**目标 / 假设**
+
+检验用同批无标签预测估计档位先验、用累计二分类恢复有序档位概率、直接预测放行代价差能否补充 v1.2。按 [ITER-40 方案](plans/ITER-40_decision_and_ordinal.md) 验证 14 个配置，用种子 1–5 配对。
+
+**实现**
+
+- A 的 EM 在每个上架批单独估计先验，校正最终决策概率后复用原有逐行阈值。嵌套预测不可用时采用训练先验。分段估计使用上架历史口径，验证端在预测后单独记录先验与真值分布的 L1。
+- B 对 S、≥A、≥B、≥C 累计概率按袋平均，再做单调修正和差分。`ord_dec` 在主模型和店铺分支的决策校准内折各加一袋有序模型。增益回归使用 0.25 百分位权重。
+- C 用代价加权二分类或代价差回归直接判定。嵌套阈值在训练内时间折预测上枚举不同决策结果，按实际代价选择。只替换相应范围内主模型决策，保留已启用的专用老店模型。
+
+**命令**
+
+```bash
+bash experiments/selfcheck.sh
+J=8 bash experiments/run_iter40.sh
+python3 experiments/summarize.py --ref ITER40_ref --glob 'ITER40_*' --metrics ndcg_strat,ndcg_cold,dec_sub_warm,dec_sub_cold
+```
+
+同一场景折与种子内，共享配置相同的特征和拟合。每个配置仍通过 `validate.py` 的同一切分与评分函数。耗时报告同时列共享实测和补回复用拟合时间后的独立估算，采用门槛使用 `time_config.py` 单独实测。替身数据验证了审计的通过路径和错误注入的失败路径，小规模真实折上共享与独立执行的预测逐值相同。
+
+默认自检全部通过。B05、公开集及隔两批预测各自两次逐字节一致。公开集首次耗时 289 秒，预测 MD5 `5c36bc29c79d992feb3aeead787f8a3b`，与 v1.2 定版一致。隔两批验证启用了 3,301 件老店商品的专用决策分支。
+
+---
+
 ## 5. 条目模板
 
 ````markdown
