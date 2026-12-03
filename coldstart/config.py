@@ -26,6 +26,9 @@ OPTIONAL_FEATURE_GROUPS = [
     # ITER-38：
     "ct_ratio",      # 类目需求 / 供给比 log1p(demand_index) − log1p(supply_count)（当期），B01 缺失保留
     "ct_ratio_rel",  # 该比值的同批相对位置：本批全部类目内分位、同批同 shop_main_cate 商品内分位
+    "shop_knn",      # ITER-39：相似店铺
+    "item_knn",      # ITER-39：相似历史商品
+    "shop_type",     # ITER-39：同类店铺档位编码 / 历史快照
 ]
 
 DEFAULT_CONFIG = {
@@ -34,6 +37,17 @@ DEFAULT_CONFIG = {
     # auto: 装了 lightgbm 就用 lightgbm，否则 sklearn HistGradientBoosting
     "backend": "auto",
     "feature_groups": list(FEATURE_GROUPS),
+    "s2s_vec": "mix",
+    "s2s_k": 20,
+    "s2s_output": "mean",
+    "s2s_scope": "all",
+    "i2i_k": 30,
+    "knn_mode": "time",
+    "st_variant": "all",
+    "st_key": "k2",
+    "st_min_shops": 3,
+    "st_lab_scope": "all",
+    "st_hist_mode": "cols",
     # 训练样本的店铺历史额外滞后几个批次（0 = 取本批次行，即"上架前一刻"的历史）。
     # 隐藏榜 B07 只能看到 B05 末状态（比上架前一刻旧一批），用 1 可让训练分布对齐隐藏榜。
     "train_hist_lag": 0,
@@ -317,4 +331,14 @@ def make_config(overrides=None):
         raise ValueError("ord_dec / label_shift.apply_to_score 必须是 true / false")
     if cfg["ord_dec"] and cfg["ord_bags"] == 0:
         raise ValueError("ord_dec 要求 ord_bags > 0")
+    for key, choices in (
+        ("s2s_vec", ("snap", "mix")), ("s2s_output", ("mean", "tiers")), ("s2s_scope", ("all", "cold")),
+        ("knn_mode", ("time", "oof")), ("st_variant", ("lab", "hist", "all")), ("st_key", ("k2", "k1")),
+        ("st_lab_scope", ("all", "new")), ("st_hist_mode", ("cols", "fill")),
+    ):
+        if cfg[key] not in choices:
+            raise ValueError("%s=%r 不在可选值 %s 中" % (key, cfg[key], choices))
+    for key in ("s2s_k", "i2i_k", "st_min_shops"):
+        if type(cfg[key]) is not int or cfg[key] < 1:
+            raise ValueError("%s 必须是正整数" % key)
     return cfg
