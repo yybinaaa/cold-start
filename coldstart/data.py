@@ -92,6 +92,66 @@ def join_shop_hist(items, shop_hist, extra_lag):
     return out[["cum_sku", "hit_rate", "gmv_band"]].reset_index(drop=True)
 
 
+def _latest_peer_types(shop, batch, peer_key, cutoff):
+    levels = list(peer_key.columns)
+    profiles = peer_key.assign(shop_id=shop, _batch=batch)
+    profiles = profiles.loc[profiles["_batch"] <= cutoff]
+    latest = profiles.groupby("shop_id")["_batch"].transform("max")
+    profiles = profiles.loc[profiles["_batch"] == latest]
+    # When a shop has multiple snapshots in its latest batch, use the modal type.
+    types = profiles.groupby(["shop_id"] + levels).size().rename("_count").reset_index()
+    types = types.sort_values(["_count"] + levels, ascending=[False] + [True] * len(levels))
+    return types.drop_duplicates("shop_id")[["shop_id"] + levels]
+
+
+def join_peer_hist(items, shop_hist, peer_key, extra_lag, min_shops):
+    """Join peer shop snapshots at the same cutoff as join_shop_hist, excluding the query shop."""
+    b = batch_num(items["listing_batch"].values).values
+    cutoff = b - np.broadcast_to(np.asarray(extra_lag, dtype=float), b.shape)
+    assert (np.isnan(cutoff) | (cutoff <= b)).all(), "peer shop_hist 时间穿越"
+    shop = items["shop_id"].values
+    hb = batch_num(shop_hist["batch"].values).values
+    hit = parse_hit_rate(shop_hist["hit_rate_band"].values).values
+    # The band midpoint is an integer in half-percent units. Use exact sums before excluding self.
+    hist = pd.DataFrame({"shop_id": shop_hist["shop_id"].values, "_hb": hb,
+                         "_n": 1, "_hit": np.nan_to_num(np.rint(hit * 200.0)).astype(np.int64),
+                         "_hits": np.isfinite(hit).astype(np.int64),
+                         "_gmv": to_num(shop_hist["gmv_band"].values).fillna(0).astype(np.int64),
+                         "_cum": to_num(shop_hist["cum_sku"].values).fillna(0).astype(np.int64)})
+    hist = hist[hist["_cum"] > 0]
+    fields = ["_n", "_hit", "_hits", "_gmv", "_cum"]
+    levels = list(peer_key.columns)
+    out = np.full((len(items), 5), np.nan)
+    out[:, 3:] = 0.0
+    for batch in np.unique(b[np.isfinite(b)]):
+        profiles = _latest_peer_types(shop, b, peer_key, batch)
+        for hbatch in np.unique(cutoff[(b == batch) & np.isfinite(cutoff)]):
+            rows = np.flatnonzero((b == batch) & (cutoff == hbatch))
+            active = hist[hist["_hb"] == hbatch].merge(profiles, on="shop_id", validate="one_to_one")
+            if active.empty:
+                continue
+            assert (active["_hb"] <= batch).all(), "peer shop_hist 时间穿越"
+            self_rows = active.set_index("shop_id").reindex(shop[rows])
+            self_stats = self_rows[fields].fillna(0).to_numpy(dtype=np.int64)
+            unassigned = np.ones(len(rows), dtype=bool)
+            for i in reversed(range(len(levels))):
+                level = levels[i]
+                values = peer_key[level].values[rows]
+                totals = active.groupby(level)[fields].sum().reindex(values).fillna(0).to_numpy(dtype=np.int64)
+                totals -= np.where((self_rows[level].values == values)[:, None], self_stats, 0)
+                counts = totals[:, 0]
+                good = unassigned & (counts >= min_shops)
+                use = unassigned if i == 0 else good
+                out[rows[use], 3] = counts[use]
+                out[rows[use], 4] = i
+                with np.errstate(invalid="ignore", divide="ignore"):
+                    out[rows[good], 0] = totals[good, 1] / (200.0 * totals[good, 2])
+                    out[rows[good], 1] = totals[good, 3] / counts[good]
+                    out[rows[good], 2] = np.log1p(totals[good, 4] / counts[good])
+                unassigned &= ~use
+    return pd.DataFrame(out, columns=("st_peer_hit", "st_peer_gmv", "st_peer_cum", "st_peer_n", "st_level"))
+
+
 def join_cat_trend(items, cat_trend):
     """类目趋势：demand_index 只用 batch <= Bk 的行；supply_count 用 batch = Bk 的当期行。"""
     k = batch_num(items["listing_batch"].values).values

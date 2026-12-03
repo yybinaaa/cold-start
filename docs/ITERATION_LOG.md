@@ -4046,6 +4046,42 @@ J=4 bash experiments/run_iter38.sh
 
 ---
 
+### ITER-39 · 相似店铺、同类店铺和商品近邻
+
+- **日期**：2026-12-03
+- **执行**：Codex
+- **Issue / 分支**：[#94](https://github.com/yybinaaa/cold-start/issues/94) / `iter-39/cold-start-neighbors`
+- **环境**：Python 3.9.6、numpy 1.26.4、pandas 2.2.3、scipy 1.13.1、scikit-learn 1.5.2、LightGBM 4.5.0、XGBoost 2.1.4。主后端 `lightgbm`。
+
+**目标 / 假设**
+
+用已上架商品和店铺相似度给新店补充历史信息，比较相似店铺、精确类型的同类店铺和商品近邻对新店排序与放行的贡献。按 [ITER-39 方案](plans/ITER-39_cold_start_neighbors.md) 跑 16 个配置，每组用种子 1–5 配对。
+
+**实现**
+
+- `shop_knn` 使用快照和上新结构做店铺余弦检索。平滑先验也剔除查询店的档位，避免候选店排除后从先验带回本店信息。`item_knn` 使用属性及类目、合作模式、参照价有无的 TF-IDF 并排除同店。
+- `shop_type` 复用目标编码，按折内参考数据拟合同类店铺分组先验，缺少同类时逐级回退。历史版用 `join_peer_hist` 取截止批的快照并剔除本店。店铺最新批出现多个类型时取出现频次最高的类型。同类店在各回退层级均不足时给标签版折内全局先验，历史版保留缺失。
+- `st_variant` 选择标签版、历史版或两者一起启用。新店标签版用 `no_hist_rows` 和训练滞后确定历史可用性。`fill` 模式仅补本店确无历史时的原始命中率与 GMV 档，另记填补标记。
+
+**命令**
+
+```bash
+python3 experiments/check_iter39_features.py
+bash experiments/selfcheck.sh
+J=8 bash experiments/run_iter39.sh
+python3 experiments/summarize.py --ref ITER39_ref --glob 'ITER39_*' --metrics ndcg_strat,ndcg_cold,dec_sub_warm,dec_sub_cold
+```
+
+验证器仍用原 `validate.py` 切分和计分。同一场景折与种子内复用输入相同的拟合和特征。小规模实测验证共享与独立拟合的预测逐值相同。审计替身正常通过，注入的排序配置五档概率指纹差异被检出。
+
+**特征检查**
+
+批次和隔批截止、查询店排除、目标编码 OOF 标签屏蔽、重复构建逐字节一致全部通过。B01 无更早标签窗口，两类近邻覆盖均为 0%；其余训练批及四个场景折的测试覆盖均为 100%。B04 / B05 public 的新店相似店铺得分 Spearman 相关分别为 +0.6927 / +0.7087，同类店铺至少三家的新店覆盖率均为 100%。
+
+默认自检全部通过。B05、公开集及隔两批预测各自两次逐字节一致。公开集首次耗时 279 秒，预测 MD5 `5c36bc29c79d992feb3aeead787f8a3b`，与 v1.2 定版一致。隔两批验证启用了 3,301 件老店商品的专用决策分支。
+
+---
+
 ## 5. 条目模板
 
 ````markdown
