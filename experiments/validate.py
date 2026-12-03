@@ -197,7 +197,7 @@ def label_shift_diagnostics(report, truth, test, aux, lag):
     return {"batches": details, "target_l1": target_l1 / len(y), "source_l1": source_l1 / len(y)}
 
 
-def evaluate_split(pkg, method, cfg, seed, scenario, batch, record_proba_digest=False):
+def evaluate_split(pkg, method, cfg, seed, scenario, batch, record_proba_digest=False, record_score_digest=False):
     train, test, truth, aux, lag = make_split(pkg, batch, scenario)
     t0 = time.time()
     backend, run_info = None, {}
@@ -223,6 +223,10 @@ def evaluate_split(pkg, method, cfg, seed, scenario, batch, record_proba_digest=
         if record_proba_digest:  # ITER-39：审计排序开关是否影响决策五档概率
             probabilities = pred[["p_" + t for t in TIERS]].to_numpy(dtype="<f8")
             run_info["proba_sha256"] = hashlib.sha256(probabilities.tobytes()).hexdigest()
+        if record_score_digest:  # ITER-41：验证新店专用期望增益是否改变老店最终分数
+            cold = no_hist_rows(test, aux, np.full(len(test), lag, dtype=float), exclude_first_batch=False)
+            scores = pred.loc[~cold, "score"].to_numpy(dtype="<f8")
+            run_info["warm_score_sha256"] = hashlib.sha256(scores.tobytes()).hexdigest()
     secs = time.time() - t0
     if method == "model" and "label_shift" in info:
         run_info["label_shift"] = label_shift_diagnostics(info["label_shift"], truth, test, aux, lag)
@@ -274,6 +278,7 @@ def main(argv=None):
     ap.add_argument("--save-pred", action="store_true")
     ap.add_argument("--out-dir", default=os.path.join(ROOT, "experiments", "results"))
     ap.add_argument("--record-proba-digest", action="store_true", help="审计排序开关是否影响决策五档概率")
+    ap.add_argument("--record-score-digest", action="store_true", help="记录老店商品最终排序分的 SHA-256")
     ap.add_argument("--seeds", default="", help="逗号分隔的种子列表，如 1,2,3；为空则只用配置里的 seed")
     a = ap.parse_args(argv)
 
@@ -329,7 +334,8 @@ def main(argv=None):
         cfg_s = make_config(dict(overrides, seed=seed)) if a.method == "model" else cfg
         for sc in scenarios:
             for vb in folds:
-                m, pred, backend = evaluate_split(pkg, a.method, cfg_s, seed, sc, vb, a.record_proba_digest)
+                m, pred, backend = evaluate_split(pkg, a.method, cfg_s, seed, sc, vb,
+                                                   a.record_proba_digest, a.record_score_digest)
                 run_info = m["run_info"]
                 results.append(m)
                 print("[seed %d %s %s] total=%+.4f ndcg_part=%+.4f (strat %+.4f / cold %+.4f) dec=%+.4f "

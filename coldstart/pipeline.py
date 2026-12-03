@@ -17,7 +17,7 @@ from .calibration import apply_calibration, fit_calibration, select_margin
 from .data import TIERS, batch_num
 from .decision import (decision_gap, decisions_from_proba, label_shift_proba, scores_from_proba,
                        select_cost_threshold)
-from .features import PRICE_NUM_COLS, TIER_TO_Y, build_features, no_hist_rows
+from .features import PRICE_NUM_COLS, TIER_TO_Y, build_features, no_hist_rows, split_no_hist_rows
 from .model import (fit_predict_cost, fit_predict_cumulative, fit_predict_gain, fit_predict_proba,
                     fit_predict_rank, ordinal_proba)
 
@@ -65,8 +65,12 @@ def fit_bagged(train, test, aux, cfg, test_hist_lag=0, n_bags=None, with_rank=Tr
             query = train["listing_batch"].values
         else:
             query = (train["listing_batch"] + "|" + train["shop_main_cate"]).values
+    mask_prices = use_rank and cfg.get("rank_cold_price_mode", "keep") == "mask_new"
+    mask_extra = use_rank and bool(cfg.get("rank_extra_groups")) and cfg.get("rank_extra_cold_only", False)
     mask_tr = mask_te = None
-    if use_rank and cfg.get("rank_cold_price_mode", "keep") == "mask_new":
+    if mask_extra:
+        mask_tr, mask_te = split_no_hist_rows(train, test, aux, cfg["train_hist_lag"], test_hist_lag)
+    elif mask_prices:
         # ITER-15：新店定义与 features.no_hist_rows 一致；最早一批按训练 + 测试合并后的最早批次排除
         both = pd.concat([train[["shop_id", "listing_batch"]], test[["shop_id", "listing_batch"]]],
                          ignore_index=True)
@@ -80,7 +84,13 @@ def fit_bagged(train, test, aux, cfg, test_hist_lag=0, n_bags=None, with_rank=Tr
         if rank_own:  # ITER-35：排序专用特征；五分类的输入不变
             Xtr_r, _, Xte_r, cat_r = build_features(train, test, aux, _rank_feature_cfg(c),
                                                     test_hist_lag=test_hist_lag)
-        pc = [col for col in PRICE_NUM_COLS if col in Xtr_r.columns] if mask_tr is not None else []
+        if mask_extra:
+            added = Xtr_r.columns.difference(Xtr.columns, sort=False)
+            if c["rank_text_top_values"] > 0 and "attr_text" in c["feature_groups"]:
+                added = added[~added.str.startswith("txt_v")]
+            Xtr_r.loc[~mask_tr, added] = np.nan
+            Xte_r.loc[~mask_te, added] = np.nan
+        pc = [col for col in PRICE_NUM_COLS if col in Xtr_r.columns] if mask_prices else []
         if pc:  # 价格组或价格列被去掉时无需置空（ITER-18 的消融）
             Xtr_r, Xte_r = Xtr_r.copy(), Xte_r.copy()
             Xtr_r.loc[mask_tr, pc] = np.nan
@@ -289,6 +299,7 @@ def run(train, test, aux, cfg, test_hist_lag=0):
             "calibration": None, "margin": float(cfg["decision_margin"]), "nested_batches": []}
 
     ls, cs = cfg["label_shift"], cfg["cs_decision"]
+    cold_score_overrides = cfg.get("cold_score_overrides")
     ord_score = None
     if cfg["ord_bags"]:
         rank_bags = int(cfg["n_bags"]) + cfg["xgb_bags"]
@@ -303,6 +314,7 @@ def run(train, test, aux, cfg, test_hist_lag=0):
     nested = None
     cold_te = None
     if (cfg.get("rank_weight_cold") is not None or cfg.get("cold_decision_margin") is not None
+            or cold_score_overrides
             or ls["mode"] == "segment" or (cs["mode"] != "none" and cs["scope"] == "cold")):
         # ITER-25：新店 = 上架时店铺无历史（测试集只有一个批次，不排除"最早一批"）
         cold_te = no_hist_rows(test, aux, np.full(len(test), test_hist_lag, dtype=float), exclude_first_batch=False)
@@ -354,7 +366,8 @@ def run(train, test, aux, cfg, test_hist_lag=0):
         cfg_c.update(copy.deepcopy(cfg["cold_decision_overrides"]))
         cfg_c["cold_decision_overrides"], cfg_c["warm_decision_overrides"] = {}, {}
         P_c, margin_c, info_c = _decision_proba(train, test, aux, cfg_c, test_hist_lag)
-        cold = no_hist_rows(test, aux, np.full(len(test), test_hist_lag, dtype=float), exclude_first_batch=False)
+        cold = (cold_te if cold_te is not None else
+                no_hist_rows(test, aux, np.full(len(test), test_hist_lag, dtype=float), exclude_first_batch=False))
         margins[cold] = margin_c
         P_dec = np.where(cold[:, None], P_c, P_dec)
         info["cold_decision"] = {"n_cold": int(cold.sum()), "overrides": cfg["cold_decision_overrides"],
@@ -394,12 +407,26 @@ def run(train, test, aux, cfg, test_hist_lag=0):
             dec[selected], info["cs_decision"] = _direct_decision(train, test, aux, cfg, test_hist_lag, selected)
 
     score = scores_from_proba(P_score)
+    cold_gain = None
+    if cold_score_overrides and cold_te.any():
+        cfg_score = dict(cfg, **cold_score_overrides)
+        P_cold_score, _, _, _, _ = fit_bagged(train, test, aux, cfg_score, test_hist_lag=test_hist_lag,
+                                              with_rank=False)
+        cold_gain = scores_from_proba(P_cold_score[cold_te])
     if R is not None:
         # 排序模型和期望增益按全体测试商品的百分位混合。
         w = float(cfg["rank_weight"])
         if cfg.get("rank_weight_cold") is not None:
             w = np.where(cold_te, float(cfg["rank_weight_cold"]), w)
-        score = w * R + (1.0 - w) * _pct(score)
+        gain_pct = _pct(score)
+        if cold_gain is not None:
+            # 全批期望增益的百分位会随新店变化。只取重新计算后的新店行，保留老店原百分位。
+            mixed_gain = score.copy()
+            mixed_gain[cold_te] = cold_gain
+            gain_pct[cold_te] = _pct(mixed_gain)[cold_te]
+        score = w * R + (1.0 - w) * gain_pct
+    elif cold_gain is not None:
+        score[cold_te] = cold_gain
     if cfg["reg_score_weight"] > 0.0:
         w_reg = cfg["reg_score_weight"]
         gain = _fit_auxiliary(train, test, aux, cfg, test_hist_lag, fit_predict_gain)
