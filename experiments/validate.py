@@ -27,6 +27,7 @@ for _v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
 
 import argparse  # noqa: E402
 import datetime  # noqa: E402
+import hashlib  # noqa: E402
 import json  # noqa: E402
 import subprocess  # noqa: E402
 import sys
@@ -168,7 +169,7 @@ def parse_set(items):
     return out
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--tag", required=True, help="实验名，建议 ITERxx_简述，结果写到 experiments/results/<tag>.json")
     ap.add_argument("--method", choices=["model", "floor", "cate_prior"], default="model")
@@ -187,8 +188,10 @@ def main():
     ap.add_argument("--te-extra-keys", default="", help="额外目标编码键，逗号分隔（smc_fm_hpr / cg_fm_hpr / cate_hpr）；等价于 te_extra_keys 配置")
     ap.add_argument("--src", default=ROOT)
     ap.add_argument("--save-pred", action="store_true")
+    ap.add_argument("--out-dir", default=os.path.join(ROOT, "experiments", "results"))
+    ap.add_argument("--record-proba-digest", action="store_true", help="审计排序开关是否影响决策五档概率")
     ap.add_argument("--seeds", default="", help="逗号分隔的种子列表，如 1,2,3；为空则只用配置里的 seed")
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
 
     overrides = parse_set(a.set)
     for k, v in list(overrides.items()):  # ITER-35：列表型配置项也可写成逗号分隔，免去命令行里的 JSON 引号
@@ -265,6 +268,9 @@ def main():
                         run_info["warm_decision"] = {k: info["warm_decision"].get(k)
                                                      for k in ("n_warm", "calibration", "margin",
                                                                "applied", "n_applied", "min_gap", "max_gap")}
+                    if a.record_proba_digest:
+                        probabilities = pred[["p_" + t for t in TIERS]].to_numpy(dtype="<f8")
+                        run_info["proba_sha256"] = hashlib.sha256(probabilities.tobytes()).hexdigest()
                 secs = time.time() - t0
                 m = official_metrics(pred, truth, test, train)
                 m.update({"seed": seed, "scenario": sc, "val_batch": vb, "n_train": len(train),
@@ -306,8 +312,8 @@ def main():
         "config": cfg if a.method == "model" else None,
         "summary": summary, "results": results,
     }
-    os.makedirs(os.path.join(ROOT, "experiments", "results"), exist_ok=True)
-    path = os.path.join(ROOT, "experiments", "results", "%s.json" % a.tag)
+    os.makedirs(a.out_dir, exist_ok=True)
+    path = os.path.join(a.out_dir, "%s.json" % a.tag)
     with open(path, "w", encoding="utf-8") as f:
         json.dump(out, f, ensure_ascii=False, indent=2)
     print("\n结果已写入 %s" % os.path.relpath(path, ROOT))

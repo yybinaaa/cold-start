@@ -14,7 +14,7 @@ from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import StratifiedKFold
 
-from .data import GAIN, TIERS, batch_num, join_cat_ratio, join_cat_trend, join_shop_hist, to_num
+from .data import GAIN, TIERS, batch_num, join_cat_ratio, join_cat_trend, join_peer_hist, join_shop_hist, to_num
 
 TIER_TO_Y = {t: i for i, t in enumerate(TIERS)}
 GAIN_VEC = np.array([GAIN[t] for t in TIERS], dtype=float)
@@ -402,6 +402,167 @@ def _tier_stats(cnt, prefix, prior, shrink=2.0):
         }
 
 
+SHOP_KNN_SNAPSHOT = ["shop_level", "supplier_layer", "score_band", "onsale_band", "follow_band", "supplier_region",
+                     "shop_main_cate", "is_old_shop", "is_fashion_shop", "is_quality_shop", "is_potential_shop",
+                     "is_kol_shop", "is_mid_price_shop"]
+
+
+def _neighbor_windows(bnum, n_tr, folds, mode, lag):
+    b_tr = bnum[:n_tr]
+    if mode == "oof":
+        yield from folds
+    else:
+        for batch in np.unique(b_tr):
+            yield np.flatnonzero(b_tr < batch), np.flatnonzero(b_tr == batch)
+    test_batches = bnum[n_tr:]
+    for batch in np.unique(test_batches):
+        yield np.flatnonzero(b_tr < batch - lag), n_tr + np.flatnonzero(test_batches == batch)
+
+
+def _top_positive(similarity, k):
+    """Similarity descending; ties keep the original candidate order."""
+    positions = np.flatnonzero(similarity > 0.0)
+    if len(positions) > k:
+        cut = np.partition(similarity[positions], -k)[-k]
+        higher = positions[similarity[positions] > cut]
+        tied = positions[similarity[positions] == cut]
+        positions = np.r_[higher, tied[:k - len(higher)]]
+    return positions[np.lexsort((positions, -similarity[positions]))]
+
+
+def _shop_profiles(snap, mix, shop, bnum, rows):
+    stores = shop[rows]
+    latest = pd.Series(bnum[rows]).groupby(stores).transform("max").values
+    last = bnum[rows] == latest
+    snapshot = snap.iloc[rows[last]].groupby(stores[last], sort=True).mean()
+    if mix is not None:
+        assortment = mix.iloc[rows].groupby(stores, sort=True).mean().reindex(snapshot.index)
+        vectors = np.column_stack([snapshot.values, assortment.values])
+    else:
+        vectors = snapshot.values
+    vectors = vectors / np.maximum(np.linalg.norm(vectors, axis=1, keepdims=True), 1e-12)
+    return snapshot.index.values, vectors
+
+
+def shop_neighbor_features(allx, bnum, y, windows, cfg):
+    """Query each shop's same-batch profile against earlier or held-out shop histories."""
+    shop = allx["shop_id"].values
+    snap = pd.get_dummies(allx[SHOP_KNN_SNAPSHOT], dtype=float)
+    mix = None
+    if cfg["s2s_vec"] == "mix":
+        mix = pd.get_dummies(allx[["cate_group", "fulfillment_mode"]], dtype=float)
+        mix["price_coverage"] = (allx["has_price_ref"] == "1").astype(float)
+        attrs = to_num(allx["n_attr_types"]).where(lambda x: x >= 0)
+        mix["attribute_mean"] = ((attrs - 3.0) / 3.0).fillna(0.0)
+    cols = ["s2s_gain", "s2s_sim_mean"]
+    if cfg["s2s_output"] == "tiers":
+        cols.extend(["s2s_p_" + t for t in TIERS] + ["s2s_p_sa"])
+    out = np.full((len(allx), len(cols)), np.nan)
+    shrink = cfg["te_smoothing"]
+    for ref, hold in windows:
+        if not len(ref):
+            continue
+        ref_shops, rv = _shop_profiles(snap, mix, shop, bnum, ref)
+        codes = np.searchsorted(ref_shops, shop[ref])
+        counts = np.bincount(codes * len(TIERS) + y[ref], minlength=len(ref_shops) * len(TIERS))
+        counts = counts.reshape(len(ref_shops), len(TIERS))
+        pool_counts = counts.sum(axis=0)
+        sizes = counts.sum(axis=1)
+        for batch in np.unique(bnum[hold]):
+            selected = hold[bnum[hold] == batch]
+            shops, vec = _shop_profiles(snap, mix, shop, bnum, np.flatnonzero(bnum == batch))
+            wanted, inverse = np.unique(shop[selected], return_inverse=True)
+            vec = vec[np.searchsorted(shops, wanted)]
+            scored = np.full((len(wanted), len(cols)), np.nan)
+            locs = np.searchsorted(ref_shops, wanted)
+            for start in range(0, len(wanted), 128):
+                sim_block = vec[start:start + 128] @ rv.T
+                for offset, sim in enumerate(sim_block):
+                    q = start + offset
+                    location = locs[q]
+                    own = location < len(ref_shops) and wanted[q] == ref_shops[location]
+                    if own and cfg["s2s_scope"] == "cold":
+                        continue
+                    prior_counts = pool_counts - counts[location] if own else pool_counts
+                    if own:
+                        sim[location] = -np.inf
+                    nearest = _top_positive(sim, cfg["s2s_k"])
+                    if not len(nearest):
+                        continue
+                    prior = prior_counts / prior_counts.sum()
+                    weights = sim[nearest] * np.sqrt(sizes[nearest])
+                    tiers = (counts[nearest] + shrink * prior) / (sizes[nearest, None] + shrink)
+                    p = np.average(tiers, axis=0, weights=weights)
+                    scored[q, :2] = [p @ GAIN_VEC, sim[nearest].mean()]
+                    if cfg["s2s_output"] == "tiers":
+                        scored[q, 2:] = np.r_[p, p[:2].sum()]
+            out[selected] = scored[inverse]
+    return pd.DataFrame(out, columns=cols)
+
+
+def item_neighbor_features(allx, y, windows, cfg):
+    shop = allx["shop_id"].values
+    docs = ("C_" + allx["cate_code"] + " G_" + allx["cate_group"] + " F_" + allx["fulfillment_mode"]
+            + " P_" + allx["has_price_ref"] + " " + allx["attr_vals"].map(lambda s: " ".join(_tokens(s)))).values
+    out = np.full((len(allx), 3), np.nan)
+    for ref, hold in windows:
+        if len(ref) < 2 or not len(hold):
+            continue
+        vec = TfidfVectorizer(token_pattern=r"\S+", min_df=2, sublinear_tf=True)
+        try:
+            index = vec.fit_transform(docs[ref]).T.tocsr()
+        except ValueError as error:
+            if "After pruning, no terms remain" not in str(error):
+                raise
+            continue
+        for start in range(0, len(hold), 128):
+            rows = hold[start:start + 128]
+            sims = (vec.transform(docs[rows]) @ index).tocsr()
+            sims.sort_indices()
+            for i, row in enumerate(rows):
+                lo, hi = sims.indptr[i:i + 2]
+                peers = ref[sims.indices[lo:hi]]
+                sim = np.where(shop[peers] == shop[row], 0.0, sims.data[lo:hi])
+                top = _top_positive(sim, cfg["i2i_k"])
+                if not len(top):
+                    continue
+                weights, tiers = sim[top], y[peers[top]]
+                out[row] = (np.average(GAIN_VEC[tiers], weights=weights),
+                            np.average(tiers <= 1, weights=weights), weights.mean())
+    return pd.DataFrame(out, columns=("i2i_gain", "i2i_p_sa", "i2i_sim_mean"))
+
+
+def shop_type_keys(allx, key):
+    keys = pd.DataFrame({"k0": allx["shop_main_cate"].values})
+    keys["k1"] = keys["k0"] + "|" + allx["shop_level"].values
+    if key == "k2":
+        keys["k2"] = keys["k1"] + "|" + allx["supplier_layer"].values
+    return keys
+
+
+def shop_type_label_features(keys, shop, y, windows, ref_eligible, cfg):
+    """Reuse target encoding with a prior fitted strictly within each reference fold."""
+    out = np.full((len(keys), 4), np.nan)
+    min_shops = cfg["st_min_shops"]
+    for ref, hold in windows:
+        ref = ref[ref_eligible[ref]]
+        if not len(ref):
+            continue
+        out[hold] = [GAIN_VEC[y[ref]].mean() / 15.0, (y[ref] <= 1).mean(), 0, 0]
+        remaining = hold
+        for level in reversed(range(len(keys.columns))):
+            values = keys.iloc[:, level].values
+            distinct = pd.DataFrame({"key": values[ref], "shop": shop[ref]}).groupby("key")["shop"].nunique()
+            good = distinct.reindex(values[remaining]).fillna(0).values >= min_shops
+            rows = remaining[good]
+            if len(rows):
+                _, encoded = target_encode(values[ref], y[ref], values[rows], [], cfg["te_smoothing"])
+                out[rows, :3] = encoded
+                out[rows, 3] = level
+            remaining = remaining[~good]
+    return pd.DataFrame(out, columns=("st_lab_g", "st_lab_sa", "st_lab_logn", "st_level"))
+
+
 def build_features(train, test, aux, cfg, test_hist_lag=0):
     """返回 Xtr, ytr, Xte, cat_cols（DataFrame 列顺序固定）。
 
@@ -574,6 +735,39 @@ def build_features(train, test, aux, cfg, test_hist_lag=0):
         has_k = akey != ""
         F["tw_batch_n"] = np.where(has_k, g["k"].transform("size").values, np.nan)
         F["tw_batch_shops"] = np.where(has_k, g["shop"].transform("nunique").values, np.nan)
+
+    if "shop_knn" in groups or "item_knn" in groups:
+        windows = list(_neighbor_windows(bnum, n_tr, folds, cfg["knn_mode"], test_hist_lag))
+        if "shop_knn" in groups:
+            F = pd.concat([F, shop_neighbor_features(allx, bnum, y, windows, cfg)], axis=1)
+        if "item_knn" in groups:
+            F = pd.concat([F, item_neighbor_features(allx, y, windows, cfg)], axis=1)
+
+    if "shop_type" in groups:
+        keys = shop_type_keys(allx, cfg["st_key"])
+        lag = np.where(is_tr, cfg["train_hist_lag"], test_hist_lag)
+        variant = cfg["st_variant"]
+        if variant in ("lab", "all"):
+            eligible = np.ones(n_tr, dtype=bool)
+            if cfg["st_lab_scope"] == "new":
+                eligible = no_hist_rows(train, aux, lag[:n_tr], exclude_first_batch=False)
+            windows = _neighbor_windows(bnum, n_tr, folds, "oof", test_hist_lag)
+            lab = shop_type_label_features(keys, allx["shop_id"].values, y, windows, eligible, cfg)
+            F = pd.concat([F, lab], axis=1)
+        if variant in ("hist", "all"):
+            history = join_peer_hist(allx, aux["shop_hist"], keys, lag, cfg["st_min_shops"])
+            if cfg["st_hist_mode"] == "cols":
+                for name in history:
+                    F[name] = history[name].values
+            else:
+                if "shop_hist" not in groups:
+                    raise ValueError("st_hist_mode=fill 要求启用 shop_hist")
+                # Use actual available history, not artificial masks used to augment training.
+                missing = no_hist_rows(allx, aux, lag, exclude_first_batch=False)
+                filled = missing & history["st_peer_hit"].notna().values
+                F.loc[filled, "hist_hit_rate"] = history.loc[filled, "st_peer_hit"].values
+                F.loc[filled, "hist_gmv_band"] = history.loc[filled, "st_peer_gmv"].values
+                F["st_filled"] = filled.astype(float)
 
     Xtr = F[is_tr].reset_index(drop=True)
     Xte = F[~is_tr].reset_index(drop=True)
