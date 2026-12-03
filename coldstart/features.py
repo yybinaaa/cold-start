@@ -340,6 +340,14 @@ def no_hist_rows(items, aux, lag, exclude_first_batch=True):
     return nh
 
 
+def split_no_hist_rows(train, test, aux, train_hist_lag, test_hist_lag):
+    """各自按训练和测试的批次滞后确定新店，只有训练侧排除最早批次。"""
+    train_cold = no_hist_rows(train, aux, np.full(len(train), train_hist_lag, dtype=float))
+    test_cold = no_hist_rows(test, aux, np.full(len(test), test_hist_lag, dtype=float),
+                            exclude_first_batch=False)
+    return train_cold, test_cold
+
+
 def _attr_key(s):
     """属性原文的规范形：去重排序后的词集合（ITER-33 同款键）；空文本 → 空串。"""
     return "；".join(sorted(set(_tokens(s)))) if s else ""
@@ -736,10 +744,20 @@ def build_features(train, test, aux, cfg, test_hist_lag=0):
         F["tw_batch_n"] = np.where(has_k, g["k"].transform("size").values, np.nan)
         F["tw_batch_shops"] = np.where(has_k, g["shop"].transform("nunique").values, np.nan)
 
+    mask_s2s = "shop_knn" in groups and cfg["knn_mode"] == "oof" and cfg["s2s_scope"] == "cold"
+    mask_st = "shop_type" in groups and cfg.get("st_scope", "all") == "cold"
+    if mask_s2s or mask_st:
+        cold_rows = np.concatenate(split_no_hist_rows(train, test, aux, cfg["train_hist_lag"], test_hist_lag))
     if "shop_knn" in groups or "item_knn" in groups:
         windows = list(_neighbor_windows(bnum, n_tr, folds, cfg["knn_mode"], test_hist_lag))
         if "shop_knn" in groups:
-            F = pd.concat([F, shop_neighbor_features(allx, bnum, y, windows, cfg)], axis=1)
+            # OOF 参考折未收录某个店铺与该店上架时无历史是两种口径。
+            neighbor_cfg = dict(cfg, s2s_scope="all") if mask_s2s else cfg
+            neighbors = shop_neighbor_features(allx, bnum, y, windows, neighbor_cfg)
+            if mask_s2s:
+                neighbors = neighbors.copy()
+                neighbors.loc[~cold_rows, :] = np.nan
+            F = pd.concat([F, neighbors], axis=1)
         if "item_knn" in groups:
             F = pd.concat([F, item_neighbor_features(allx, y, windows, cfg)], axis=1)
 
@@ -764,10 +782,14 @@ def build_features(train, test, aux, cfg, test_hist_lag=0):
                     raise ValueError("st_hist_mode=fill 要求启用 shop_hist")
                 # Use actual available history, not artificial masks used to augment training.
                 missing = no_hist_rows(allx, aux, lag, exclude_first_batch=False)
+                if mask_st:
+                    missing &= cold_rows
                 filled = missing & history["st_peer_hit"].notna().values
                 F.loc[filled, "hist_hit_rate"] = history.loc[filled, "st_peer_hit"].values
                 F.loc[filled, "hist_gmv_band"] = history.loc[filled, "st_peer_gmv"].values
                 F["st_filled"] = filled.astype(float)
+        if mask_st:
+            F.loc[~cold_rows, [name for name in F if name.startswith("st_")]] = np.nan
 
     Xtr = F[is_tr].reset_index(drop=True)
     Xte = F[~is_tr].reset_index(drop=True)

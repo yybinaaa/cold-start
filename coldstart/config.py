@@ -48,6 +48,7 @@ DEFAULT_CONFIG = {
     "st_min_shops": 3,
     "st_lab_scope": "all",
     "st_hist_mode": "cols",
+    "st_scope": "all",  # ITER-41：cold 时只保留上架时无历史的商品的 st_* 列
     # 训练样本的店铺历史额外滞后几个批次（0 = 取本批次行，即"上架前一刻"的历史）。
     # 隐藏榜 B07 只能看到 B05 末状态（比上架前一刻旧一批），用 1 可让训练分布对齐隐藏榜。
     "train_hist_lag": 0,
@@ -100,9 +101,11 @@ DEFAULT_CONFIG = {
     #       （自带嵌套校准，用法同 warm_decision_overrides；排序分与老店决策不变）
     #   xgb_bags：在 n_bags 个 LightGBM 五分类之外再平均几个 XGBoost 五分类（只进概率，不进 LambdaRank）
     "rank_extra_groups": [],
+    "rank_extra_cold_only": False,  # ITER-41：只在新店商品上保留排序专用组的新增列
     "rank_text_top_values": 0,
     "sample_weight_decay": 1.0,
     "cold_decision_overrides": {},
+    "cold_score_overrides": {},  # ITER-41：用另一组五分类模型替换新店商品的期望增益
     "xgb_bags": 3,
     # ITER-36：True 时 xgb_bags 个 XGBoost 只进排序分的期望增益部分；决策链路（主模型校准、嵌套、
     #   老店 / 新店模型）都只用 LightGBM。ITER-35：XGBoost 让排序 +0.0036（5/5）但老店决策 −0.0199（0/5）
@@ -233,23 +236,26 @@ def make_config(overrides=None):
         raise ValueError("price_fill_method=%r 不在 %s 中" % (cfg["price_fill_method"], PRICE_FILL_METHODS))
     if cfg["price_fill_scope"] not in ("all", "warm"):
         raise ValueError("price_fill_scope=%r 不在 all / warm 中" % cfg["price_fill_scope"])
-    wdo = cfg["warm_decision_overrides"]
-    if not isinstance(wdo, dict):
-        raise ValueError("warm_decision_overrides 必须是字典，收到 %r" % (wdo,))
-    bad_w = [k for k in wdo if k not in DEFAULT_CONFIG
-             or k in ("warm_decision_overrides", "warm_decision_min_gap", "cold_decision_overrides")]
-    if bad_w:
-        raise ValueError("warm_decision_overrides 里有未知或不允许的键: %s" % bad_w)
+    override_keys = ("warm_decision_overrides", "cold_decision_overrides", "cold_score_overrides")
+    for key in override_keys:
+        opts = cfg[key]
+        if not isinstance(opts, dict):
+            raise ValueError("%s 必须是字典，收到 %r" % (key, opts))
+        bad = [k for k in opts if k not in DEFAULT_CONFIG or k in override_keys or k == "warm_decision_min_gap"]
+        if bad:
+            raise ValueError("%s 里有未知或不允许的键: %s" % (key, bad))
+        if opts:
+            # 递归验证覆盖项，同时清空所有覆盖字典，允许它们有非空默认值。
+            make_config(dict(opts, **{k: {} for k in override_keys}))
     mg = cfg["warm_decision_min_gap"]
     if isinstance(mg, bool) or not isinstance(mg, int) or mg < 0:
         raise ValueError("warm_decision_min_gap 必须是 >= 0 的整数，收到 %r" % (mg,))
-    if wdo:
-        # 覆盖项本身也要合法（取值范围、列名等）；内层显式置空，避免默认值非空时无限递归（ITER-22 F82）
-        make_config(dict(copy.deepcopy(wdo), warm_decision_overrides={}))
     # ITER-35
     reg = cfg["rank_extra_groups"]
     if not isinstance(reg, list) or [g for g in reg if g not in FEATURE_GROUPS + OPTIONAL_FEATURE_GROUPS]:
         raise ValueError("rank_extra_groups 必须是特征组列表，收到 %r" % (reg,))
+    if not isinstance(cfg["rank_extra_cold_only"], bool):
+        raise ValueError("rank_extra_cold_only 必须是 true / false")
     rtv = cfg["rank_text_top_values"]
     if isinstance(rtv, bool) or not isinstance(rtv, int) or not 0 <= rtv <= 300:
         raise ValueError("rank_text_top_values 必须是 0–300 的整数，收到 %r" % (rtv,))
@@ -268,15 +274,6 @@ def make_config(overrides=None):
         raise ValueError("xgb_score_only 必须是 true / false，收到 %r" % (cfg["xgb_score_only"],))
     if cfg["xgb_score_only"] and cfg["calib"]["apply_to_score"]:
         raise ValueError("xgb_score_only 与 calib.apply_to_score 不能同时打开")
-    cdo = cfg["cold_decision_overrides"]
-    if not isinstance(cdo, dict):
-        raise ValueError("cold_decision_overrides 必须是字典，收到 %r" % (cdo,))
-    bad_c = [k for k in cdo if k not in DEFAULT_CONFIG
-             or k in ("warm_decision_overrides", "warm_decision_min_gap", "cold_decision_overrides")]
-    if bad_c:
-        raise ValueError("cold_decision_overrides 里有未知或不允许的键: %s" % bad_c)
-    if cdo:
-        make_config(dict(copy.deepcopy(cdo), warm_decision_overrides={}, cold_decision_overrides={}))
     bad_te = [k for k in cfg["te_extra_keys"] if k not in TE_EXTRA_KEYS]
     if not isinstance(cfg["te_extra_keys"], list) or bad_te:
         raise ValueError("te_extra_keys 必须是 %s 中的列表，收到 %r" % (TE_EXTRA_KEYS, cfg["te_extra_keys"]))
@@ -334,7 +331,7 @@ def make_config(overrides=None):
     for key, choices in (
         ("s2s_vec", ("snap", "mix")), ("s2s_output", ("mean", "tiers")), ("s2s_scope", ("all", "cold")),
         ("knn_mode", ("time", "oof")), ("st_variant", ("lab", "hist", "all")), ("st_key", ("k2", "k1")),
-        ("st_lab_scope", ("all", "new")), ("st_hist_mode", ("cols", "fill")),
+        ("st_lab_scope", ("all", "new")), ("st_hist_mode", ("cols", "fill")), ("st_scope", ("all", "cold")),
     ):
         if cfg[key] not in choices:
             raise ValueError("%s=%r 不在可选值 %s 中" % (key, cfg[key], choices))
