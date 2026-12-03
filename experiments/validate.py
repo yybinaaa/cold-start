@@ -216,6 +216,8 @@ def evaluate_split(pkg, method, cfg, seed, scenario, batch, record_proba_digest=
         if "cold_decision" in info:
             run_info["cold_decision"] = {k: info["cold_decision"].get(k)
                                          for k in ("n_cold", "calibration", "margin")}
+            if "nested_batches" in info["cold_decision"]:
+                run_info["cold_decision"]["nested_batches"] = info["cold_decision"]["nested_batches"]
         if "warm_decision" in info:
             run_info["warm_decision"] = {k: info["warm_decision"].get(k)
                                          for k in ("n_warm", "calibration", "margin", "applied",
@@ -227,6 +229,8 @@ def evaluate_split(pkg, method, cfg, seed, scenario, batch, record_proba_digest=
             cold = no_hist_rows(test, aux, np.full(len(test), lag, dtype=float), exclude_first_batch=False)
             scores = pred.loc[~cold, "score"].to_numpy(dtype="<f8")
             run_info["warm_score_sha256"] = hashlib.sha256(scores.tobytes()).hexdigest()
+            run_info["n_train_cold"] = int(no_hist_rows(train, aux, cfg["train_hist_lag"],
+                                                        exclude_first_batch=True).sum())
     secs = time.time() - t0
     if method == "model" and "label_shift" in info:
         run_info["label_shift"] = label_shift_diagnostics(info["label_shift"], truth, test, aux, lag)
