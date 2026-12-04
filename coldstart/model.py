@@ -32,7 +32,27 @@ def _lgbm_classifier_params(cfg):
                 deterministic=True, force_row_wise=True, verbose=-1)
 
 
-def fit_predict_proba(Xtr, ytr, Xte, cat_cols, cfg, sample_weight=None, backend=None):
+def _finetuned_classifier(Xtr, ytr, cat_cols, cfg, sample_weight, cold_rows):
+    """先训练基座，再在共享的特征空间上只用新店行续训。"""
+    import lightgbm as lgb
+
+    ft = cfg["cold_finetune"]
+    params = _lgbm_classifier_params(cfg)
+    rounds = params.pop("n_estimators")
+    params["num_threads"] = params.pop("n_jobs")
+    params.update(objective="multiclass", num_class=len(TIERS))
+
+    def dataset(rows):
+        weights = None if sample_weight is None else sample_weight[rows]
+        return lgb.Dataset(Xtr.iloc[rows], label=ytr[rows], weight=weights, categorical_feature=cat_cols)
+
+    base_rows = ~cold_rows if ft.get("base", "all") == "warm" else slice(None)
+    base = lgb.train(params, dataset(base_rows), num_boost_round=rounds)
+    params["learning_rate"] *= ft.get("lr_scale", 0.5)
+    return lgb.train(params, dataset(cold_rows), num_boost_round=ft["rounds"], init_model=base)
+
+
+def fit_predict_proba(Xtr, ytr, Xte, cat_cols, cfg, sample_weight=None, backend=None, cold_rows=None):
     """返回 (P_test[n,5], backend_name, model)。
 
     sample_weight：训练行权重（ITER-35 sample_weight_decay），None = 不加权（与原行为逐位相同）。
@@ -45,6 +65,12 @@ def fit_predict_proba(Xtr, ytr, Xte, cat_cols, cfg, sample_weight=None, backend=
     keep = [c for c in Xtr.columns if Xtr[c].notna().any()]
     Xtr, Xte = Xtr[keep], Xte[keep]
     cols = list(Xtr.columns)
+    if cold_rows is not None:
+        if backend != "lightgbm":
+            raise ValueError("cold_finetune 需要 LightGBM 后端")
+        cats = [c for c in cat_cols if c in cols]
+        model = _finetuned_classifier(Xtr, ytr, cats, cfg, sample_weight, cold_rows)
+        return model.predict(Xte, num_threads=cfg["n_threads"]), backend, model
     if backend == "lightgbm":
         import lightgbm as lgb
         model = lgb.LGBMClassifier(objective="multiclass", **_lgbm_classifier_params(cfg))

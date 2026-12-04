@@ -76,8 +76,9 @@ class FitCache(StageCache):
         return super()._key(name, options)
 
 
-def run_unit(seed, scenario, fold, tags, scratch):
-    memo = FitCache()
+def run_unit(seed, scenario, fold, tags, scratch, prefix="ITER41_", config_for=overrides,
+             cache_type=FitCache, extra_model_stages=()):
+    memo = cache_type()
     pkg = val.load_package(val.ROOT)
     results = {}
     abort = scratch / "failed"
@@ -90,18 +91,19 @@ def run_unit(seed, scenario, fold, tags, scratch):
 
     with TemporaryDirectory(dir=scratch) as temp, ExitStack() as stack:
         stack.enter_context(patch.object(val, "load_package", lambda _: pkg))
-        for module, name in ((val.pipeline, "fit_bagged"), (features, "text_probs"),
-                             (features, "shop_neighbor_features")):
+        stages = [(val.pipeline, "fit_bagged"), (features, "text_probs"), (features, "shop_neighbor_features")]
+        stages.extend((val.pipeline, name) for name in extra_model_stages)
+        for module, name in stages:
             stack.enter_context(patch.object(module, name, memo.wrap(getattr(module, name))))
         stack.enter_context(patch.object(val.pipeline, "fit_predict_proba", memo.wrap(probabilities)))
         for tag in tags:
             if abort.exists():
                 break
             memo.replayed = 0.0
-            name = "ITER41_" + tag
+            name = prefix + tag
             argv = ["--tag", name, "--seeds", str(seed), "--scenarios", scenario, "--folds", fold,
                     "--out-dir", temp, "--record-proba-digest", "--record-score-digest"]
-            for key, value in overrides(tag).items():
+            for key, value in config_for(tag).items():
                 argv.extend(("--set", key + "=" + json.dumps(value)))
             log = io.StringIO()
             try:
@@ -135,22 +137,14 @@ def combine(parts):
                 timing="seconds includes replayed fit times; cached_seconds is measured shared wall time")
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("phase", choices=("first", "second"))
-    parser.add_argument("--jobs", type=int, default=2)
-    args = parser.parse_args()
-    if not 1 <= args.jobs <= (os.cpu_count() or 1):
-        parser.error("--jobs must be between 1 and the available CPU count")
-    if val.lib_versions() != OFFICIAL_VERSIONS:
-        parser.error("expected %r; got %r" % (OFFICIAL_VERSIONS, val.lib_versions()))
+def run_matrix(tags, jobs, prefix="ITER41_", config_for=overrides, cache_type=FitCache, extra_model_stages=()):
     root = Path(val.ROOT) / "experiments"
     scratch = root / "preds"
     scratch.mkdir(parents=True, exist_ok=True)
-    tags = FIRST if args.phase == "first" else SECOND
     parts = {tag: [] for tag in tags}
-    with TemporaryDirectory(prefix="iter41-", dir=scratch) as temp, ProcessPoolExecutor(max_workers=args.jobs) as pool:
-        units = [pool.submit(run_unit, seed, sc, fold, tags, Path(temp))
+    with TemporaryDirectory(prefix=prefix.lower(), dir=scratch) as temp, ProcessPoolExecutor(max_workers=jobs) as pool:
+        units = [pool.submit(run_unit, seed, sc, fold, tags, Path(temp), prefix, config_for,
+                             cache_type, extra_model_stages)
                  for seed in SEEDS for sc in WEIGHT for fold in FOLDS]
         try:
             for unit in as_completed(units):
@@ -163,8 +157,20 @@ def main():
             raise
     combined = {tag: combine(data) for tag, data in parts.items()}
     for tag, data in combined.items():
-        target = root / "results" / ("ITER41_" + tag + ".json")
+        target = root / "results" / (prefix + tag + ".json")
         target.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("phase", choices=("first", "second"))
+    parser.add_argument("--jobs", type=int, default=2)
+    args = parser.parse_args()
+    if not 1 <= args.jobs <= (os.cpu_count() or 1):
+        parser.error("--jobs must be between 1 and the available CPU count")
+    if val.lib_versions() != OFFICIAL_VERSIONS:
+        parser.error("expected %r; got %r" % (OFFICIAL_VERSIONS, val.lib_versions()))
+    run_matrix(FIRST if args.phase == "first" else SECOND, args.jobs)
 
 
 if __name__ == "__main__":

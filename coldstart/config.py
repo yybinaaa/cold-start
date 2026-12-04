@@ -3,6 +3,7 @@
 改默认值 = 改提交行为：任何修改都要在 docs/ITERATION_LOG.md 里有对应迭代记录。
 """
 import copy
+import math
 
 FEATURE_GROUPS = [
     "item",            # 类目组 / 合作模式 / 供应商地区 / 属性数量等商品自身结构化字段
@@ -104,6 +105,9 @@ DEFAULT_CONFIG = {
     "rank_extra_cold_only": False,  # ITER-41：只在新店商品上保留排序专用组的新增列
     "rank_text_top_values": 0,
     "sample_weight_decay": 1.0,
+    "cold_sample_weight": 1.0,  # ITER-42：仅主 LightGBM 五分类给新店训练行加权
+    "train_rows": "all",  # 新店专用模型可覆盖为 cold
+    "cold_finetune": {"rounds": 0, "base": "all", "lr_scale": 0.5},
     "cold_decision_overrides": {},
     "cold_score_overrides": {},  # ITER-41：用另一组五分类模型替换新店商品的期望增益
     "xgb_bags": 3,
@@ -155,6 +159,7 @@ DEFAULT_CONFIG = {
         "min_train_batches": 1,
         "n_bags": 1,             # 嵌套子模型的种子数（控制耗时）
         "apply_to_score": False,  # True 时排序分也用校准后的概率；默认只校准决策
+        "segment_by": "fulfillment",  # ITER-42：cold 或 cold_fulfillment 启用新店分组校准
         "margin_lo": -2.0,
         "margin_hi": 2.0,
         "margin_step": 0.05,
@@ -262,6 +267,25 @@ def make_config(overrides=None):
     swd = cfg["sample_weight_decay"]
     if isinstance(swd, bool) or not isinstance(swd, (int, float)) or not 0.0 < float(swd) <= 1.0:
         raise ValueError("sample_weight_decay 必须在 (0, 1]，收到 %r" % (swd,))
+    weight = cfg["cold_sample_weight"]
+    if isinstance(weight, bool) or not isinstance(weight, (int, float)) or weight < 1 or not math.isfinite(weight):
+        raise ValueError("cold_sample_weight 必须是有限且 >= 1 的数，收到 %r" % (weight,))
+    if cfg["train_rows"] not in ("all", "cold"):
+        raise ValueError("train_rows 必须是 all / cold")
+    if cfg["calib"]["segment_by"] not in ("fulfillment", "cold", "cold_fulfillment"):
+        raise ValueError("calib.segment_by 必须是 fulfillment / cold / cold_fulfillment")
+    ft = cfg["cold_finetune"]
+    if not isinstance(ft, dict) or "rounds" not in ft or set(ft) - {"rounds", "base", "lr_scale"}:
+        raise ValueError("cold_finetune 需要 rounds，可选 base 和 lr_scale")
+    if isinstance(ft["rounds"], bool) or not isinstance(ft["rounds"], int) or ft["rounds"] < 0:
+        raise ValueError("cold_finetune.rounds 必须是 >= 0 的整数")
+    if ft.get("base", "all") not in ("all", "warm"):
+        raise ValueError("cold_finetune.base 必须是 all / warm")
+    scale = ft.get("lr_scale", 0.5)
+    if isinstance(scale, bool) or not isinstance(scale, (int, float)) or not 0 < scale <= 1:
+        raise ValueError("cold_finetune.lr_scale 必须在 (0, 1]")
+    if ft["rounds"] and (cfg["backend"] == "sklearn" or cfg["train_rows"] != "all"):
+        raise ValueError("cold_finetune 需要 LightGBM 和完整的训练窗口")
     xb = cfg["xgb_bags"]
     if isinstance(xb, bool) or not isinstance(xb, int) or xb < 0:
         raise ValueError("xgb_bags 必须是 >= 0 的整数，收到 %r" % (xb,))
